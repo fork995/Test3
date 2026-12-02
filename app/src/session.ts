@@ -16,6 +16,7 @@ import { createEntityApi, type EntityApi } from "./entityApi";
 import { createEntityService } from "./entities";
 import { normalizePatients } from "./model";
 import type { Belonging } from "./belongings";
+import { createLocalPhotoUpload } from "./photoBackend";
 // Session composition keeps the unchanged GET client separate from the mutation transport.
 export function createSessionApi(
   token: string,
@@ -37,6 +38,7 @@ export function createSessionApi(
   const prescriptionApi = createPrescriptionApi(token, fetchImpl, () =>
     session.close(),
   );
+  const photoUpload = createLocalPhotoUpload(token, fetchImpl);
   token = "";
   session = compose(
     reader,
@@ -46,6 +48,7 @@ export function createSessionApi(
     entityApi,
     archive,
     prescriptionApi,
+    photoUpload,
   );
   return session;
 }
@@ -57,6 +60,7 @@ function compose(
   entityApi: EntityApi,
   archive: ArchiveApi,
   prescriptionApi: PrescriptionApi,
+  photoUpload?: ReturnType<typeof createLocalPhotoUpload>,
 ): Source {
   const contexts = new Map<string, [string, string]>();
   async function guarded<T>(promise: Promise<T>): Promise<T> {
@@ -71,6 +75,7 @@ function compose(
         entities.close();
         archive.close();
         reader.close();
+        photoUpload?.close();
         contexts.clear();
       }
       throw error;
@@ -124,6 +129,14 @@ function compose(
   let closed = false;
   return {
     ...reader,
+    ...(photoUpload ? { uploadPhoto: async (patientId: string, jpeg: Blob, branchId: string, departmentId: string) => {
+      if (closed) throw new ApiError("Cancelled");
+      const photo = await photoUpload.upload(patientId, jpeg);
+      const fresh = await guarded(reader.patients(branchId, departmentId, undefined, true));
+      if (!fresh.some(patient => patient.id === patientId && patient.photo === photo))
+        throw Error("Сервер подтвердил загрузку, но прямой GET пациента не показал новое фото. Проверьте карточку перед повтором.");
+      return photo;
+    } } : {}),
     results,
     prescriptions,
     discharge,
@@ -145,6 +158,7 @@ function compose(
       entities.close();
       archive.close();
       reader.close();
+      photoUpload?.close();
       contexts.clear();
     },
   };

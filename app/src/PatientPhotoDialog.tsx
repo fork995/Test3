@@ -15,12 +15,14 @@ export function PatientPhotoDialog({
   processor = preparePatientPhoto,
   upload,
   onSaved,
+  confirmRisk = () => true,
 }: {
   patient: Patient;
   onClose: () => void;
   processor?: Processor;
   upload?: (patientId: string, jpeg: Blob) => Promise<string>;
   onSaved?: (photo: string) => void;
+  confirmRisk?: () => boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const previewRef = useRef<string | null>(null);
@@ -73,6 +75,7 @@ export function PatientPhotoDialog({
   async function save() {
     if (!prepared || busy) return;
     if (!upload) { setError(PHOTO_UPLOAD_UNAVAILABLE); return; }
+    if (!confirmRisk()) return;
     setBusy(true); setError(""); setStage("Загрузка фотографии…");
     try {
       const photo = await upload(patient.id, prepared.blob);

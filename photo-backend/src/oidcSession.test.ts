@@ -31,6 +31,21 @@ test("browser lifetime is configurable within a bounded range", () => {
   assert.throws(() => browserDurationMs("121"));
   assert.throws(() => browserDurationMs("0"));
 });
+test("Test3 caller must have a valid JWT with the attached server subject", async () => {
+  const session = new AdminOidcSession(undefined, fetch, async (token, config) => {
+    if (token === "expired") throw Error("expired");
+    return { iss: config.issuer, aud: config.audience,
+      sub: token === "other" ? "other-user" : "admin-user",
+      exp: Math.floor(Date.now() / 1000) + 300 };
+  });
+  await assert.rejects(session.authorizePhotoCaller("valid"), { message: "CLEVERVET_SESSION_UNAVAILABLE" });
+  await session.attachBrowserTokens("synthetic-access", "synthetic-id");
+  assert.equal(await session.authorizePhotoCaller("valid"), "admin-user");
+  await assert.rejects(session.authorizePhotoCaller("other"), { message: "CALLER_SUBJECT_DENIED" });
+  await assert.rejects(session.authorizePhotoCaller("expired"), { message: "CALLER_JWT_INVALID" });
+  session.clear();
+  await assert.rejects(session.authorizePhotoCaller("valid"), { message: "CLEVERVET_SESSION_UNAVAILABLE" });
+});
 test("approved PKCE flow verifies both JWTs, checks read-only API, and clears session", async () => {
   const { publicKey, privateKey } = await generateKeyPair("RS256");
   const jwk = { ...await exportJWK(publicKey), kid: "synthetic-key" };

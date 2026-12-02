@@ -209,4 +209,14 @@ export class AdminOidcSession {
     return { accessToken: this.stored.accessToken, credentials,
       expiresIn: Math.floor((Math.min(access.exp, id.exp) * 1000 - Date.now()) / 1000) };
   }
+  async authorizePhotoCaller(token: string): Promise<string> {
+    this.status();
+    if (!this.stored) throw Error("CLEVERVET_SESSION_UNAVAILABLE");
+    let caller: JWTPayload;
+    try { caller = await this.verify(token, { issuer, audience, jwksUrl }); }
+    catch { throw Error("CALLER_JWT_INVALID"); }
+    if (!caller.sub || caller.sub !== this.stored.subject || !caller.exp || caller.exp * 1000 <= Date.now())
+      throw Error("CALLER_SUBJECT_DENIED");
+    return caller.sub;
+  }
 }

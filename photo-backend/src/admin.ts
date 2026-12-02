@@ -308,11 +308,78 @@ export function createAdminServer(passwordRecord: string, browser: BrowserContro
   photoOptions: { allowedIds?: ReadonlySet<string>; ports?: UploadPorts } = {}) {
   const sessions = new Map<string, { csrf: string; expires: number; events: Array<{ seq: number; at: string; level: Level; message: string }>; nextEvent: number }>();
   const attempts = new Map<string, { count: number; since: number }>();
+  const completedTestUploads = new Map<string, { at: number; result: { confirmed: boolean; photo: string } }>();
   let uploadBusy = false;
   return createServer(async (request, response) => {
     const host = request.headers.host;
     if (!host || !/^((127\.0\.0\.1)|(localhost)):\d+$/.test(host)) return send(response, 403, { error: "LOCAL_ONLY" });
     const incomingOrigin = request.headers.origin;
+    const testRoute = request.url === "/api/test/health" || request.url === "/api/test/photo";
+    const testOrigin = "https://fork995.github.io";
+    if (testRoute) {
+      const started = performance.now();
+      const testSend = (status: number, body: Record<string, unknown>, stage: string) => {
+        if (request.url === "/api/test/photo") {
+          const code = typeof body.error === "string" && /^[A-Z0-9_]+$/.test(body.error) ? body.error : "OK";
+          console.info(`[test-photo] stage=${stage} status=${status} ms=${Math.round(performance.now() - started)} code=${code}`);
+        }
+        return send(response, status, body);
+      };
+      if (incomingOrigin && incomingOrigin !== testOrigin) return testSend(403, { error: "ORIGIN_DENIED" }, "origin");
+      if (incomingOrigin === testOrigin) {
+        response.setHeader("Access-Control-Allow-Origin", testOrigin);
+        response.setHeader("Vary", "Origin");
+      }
+      if (request.method === "OPTIONS") {
+        const headers = (request.headers["access-control-request-headers"] ?? "").toString().toLowerCase().split(",").map(value => value.trim()).filter(Boolean);
+        if (request.url !== "/api/test/photo" || request.headers["access-control-request-method"] !== "POST" ||
+          headers.some(value => !["authorization", "content-type", "x-patient-id", "x-request-id", "x-confirm-conflict-risk"].includes(value)))
+          return testSend(403, { error: "PREFLIGHT_DENIED" }, "preflight");
+        response.setHeader("Access-Control-Allow-Methods", "POST");
+        response.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Patient-Id, X-Request-ID, X-Confirm-Conflict-Risk");
+        response.setHeader("Access-Control-Max-Age", "600");
+        return testSend(204, {}, "preflight");
+      }
+      if (request.method === "GET" && request.url === "/api/test/health")
+        return testSend(200, { status: "available" }, "health");
+      if (request.method !== "POST" || request.url !== "/api/test/photo") return testSend(405, { error: "METHOD_DENIED" }, "method");
+      if (incomingOrigin !== testOrigin) return testSend(403, { error: "ORIGIN_REQUIRED" }, "origin");
+      const match = /^Bearer ([A-Za-z0-9._~-]+)$/.exec(request.headers.authorization ?? "");
+      if (!match) return testSend(401, { error: "CALLER_JWT_REQUIRED" }, "jwt");
+      let subject: string;
+      try { subject = await oidc.authorizePhotoCaller(match[1]); }
+      catch (error) { const code = error instanceof Error ? error.message : "";
+        return testSend(code === "CALLER_SUBJECT_DENIED" ? 403 : 401,
+          { error: ["CLEVERVET_SESSION_UNAVAILABLE", "CALLER_JWT_INVALID", "CALLER_SUBJECT_DENIED"].includes(code) ? code : "CALLER_JWT_INVALID" }, "jwt"); }
+      const id = request.headers["x-patient-id"];
+      if (typeof id !== "string" || !photoOptions.allowedIds?.has(id)) return testSend(403, { error: "PATIENT_DENIED" }, "patient");
+      const requestId = request.headers["x-request-id"];
+      if (typeof requestId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))
+        return testSend(400, { error: "REQUEST_ID_INVALID" }, "request");
+      if (request.headers["x-confirm-conflict-risk"] !== "yes") return testSend(400, { error: "CONFLICT_RISK_NOT_CONFIRMED" }, "risk");
+      for (const [key, value] of completedTestUploads) if (Date.now() - value.at > 600_000) completedTestUploads.delete(key);
+      const operation = `${subject}:${id}:${requestId}`;
+      const previous = completedTestUploads.get(operation);
+      if (previous) return testSend(200, previous.result, "already_confirmed");
+      if (uploadBusy) return testSend(409, { error: "UPLOAD_IN_PROGRESS" }, "busy");
+      uploadBusy = true;
+      try {
+        const jpeg = await readPhoto(request);
+        const upload = new AdminPhotoUpload(oidc, photoOptions.allowedIds, (level, message) => {
+          for (const adminSession of sessions.values()) {
+            if (adminSession.expires <= Date.now()) continue;
+            adminSession.events.push({ seq: ++adminSession.nextEvent, at: new Date().toISOString(), level, message: `Test3: ${message}` });
+            if (adminSession.events.length > 300) adminSession.events.shift();
+          }
+        }, photoOptions.ports);
+        const result = await upload.upload(id, jpeg, true);
+        completedTestUploads.set(operation, { at: Date.now(), result });
+        return testSend(200, result, "confirmed");
+      } catch (error) {
+        const code = error instanceof UploadError ? error.code : "UPLOAD_FAILED";
+        return testSend(error instanceof UploadError ? error.status : 502, { error: code }, "upload");
+      } finally { uploadBusy = false; }
+    }
     if (incomingOrigin && incomingOrigin !== `http://${host}`) return send(response, 403, { error: "ORIGIN_DENIED" });
     const cookie = /(?:^|;\s*)cv_admin=([A-Za-z0-9_-]+)/.exec(request.headers.cookie ?? "")?.[1];
     const session = cookie ? sessions.get(cookie) : undefined;

@@ -26,6 +26,8 @@ function isAllowed(request) {
   const remote = request.socket.remoteAddress ?? "";
   if (remote !== address && !privateLan.test(remote)) return false;
   if (request.headers.host !== `${address}:${port}`) return false;
+  if (request.url === "/api/test/health" || request.url === "/api/test/photo")
+    return !request.headers.origin || request.headers.origin === "https://fork995.github.io";
   return !request.headers.origin || request.headers.origin === origin;
 }
 function vncPath(url) {
@@ -37,6 +39,7 @@ function vncPath(url) {
   return path;
 }
 function target(url) {
+  if (url === "/api/test/health" || url === "/api/test/photo") return { port: adminPort, path: url, vnc: false, test: true };
   // The credential endpoint belongs to the admin backend, not websockify.
   if (url === "/admin/vnc/password") return { port: adminPort, path: url, vnc: false };
   const path = vncPath(url);
@@ -44,12 +47,12 @@ function target(url) {
   if (url === "/admin" || url.startsWith("/admin/")) return { port: adminPort, path: url, vnc: false };
   return undefined;
 }
-function forwardedHeaders(request, upstreamPort) {
+function forwardedHeaders(request, upstreamPort, testRoute = false) {
   const headers = { ...request.headers, host: `127.0.0.1:${upstreamPort}` };
   delete headers["x-forwarded-for"];
   delete headers["x-forwarded-host"];
   delete headers["x-forwarded-proto"];
-  if (headers.origin) headers.origin = `http://127.0.0.1:${upstreamPort}`;
+  if (headers.origin && !testRoute) headers.origin = `http://127.0.0.1:${upstreamPort}`;
   return headers;
 }
 function authorized(request) {
@@ -72,8 +75,8 @@ const server = createServer({ key, cert, minVersion: "TLSv1.2" }, async (request
   if (route.vnc && request.method !== "GET" && request.method !== "HEAD") return deny(response);
   if (route.vnc && !await authorized(request)) return deny(response);
   const upstream = httpRequest({ hostname: "127.0.0.1", port: route.port, path: route.path,
-    method: request.method, headers: forwardedHeaders(request, route.port),
-    timeout: route.path === "/admin/photo/upload" ? 120000 : 15000 }, upstreamResponse => {
+    method: request.method, headers: forwardedHeaders(request, route.port, route.test),
+    timeout: route.path === "/admin/photo/upload" || route.path === "/api/test/photo" ? 120000 : 15000 }, upstreamResponse => {
     const headers = { ...upstreamResponse.headers, "strict-transport-security": "max-age=31536000",
       "x-content-type-options": "nosniff" };
     // Safari does not consistently match a same-origin wss: URL against CSP 'self'.
