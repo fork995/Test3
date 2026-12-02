@@ -9,6 +9,7 @@ export function receivedAt(data: object): number | null {
   return timestamps.get(data) ?? null;
 }
 export interface Source {
+  uploadPhoto?(patientId: string, jpeg: Blob, branchId: string, departmentId: string): Promise<string>;
   prescriptions?: import("./prescriptions").PrescriptionService;
   archive?: import("./archiveApi").ArchiveApi;
   entities?: import("./entities").EntityService;

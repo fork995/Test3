@@ -1401,6 +1401,14 @@ function Department({
         <PatientPhotoDialog
           patient={photoPatient}
           onClose={() => setPhotoPatient(null)}
+          confirmRisk={() => window.confirm("CleverVet не предоставил ETag: параллельное изменение карточки между проверкой и PUT возможно. Сохранить фотографию разрешённого тестового пациента?")}
+          upload={source.uploadPhoto && branch && departmentId ? (id, jpeg) => source.uploadPhoto!(id, jpeg, branch.id, departmentId) : undefined}
+          onSaved={(photo) => {
+            setPatients(old => old.map(patient => patient.id === photoPatient.id ? { ...patient, photo } : patient));
+            setSelected(old => old?.id === photoPatient.id ? { ...old, photo } : old);
+            setPhotoPatient(null);
+            setWriteNotice("Фотография сохранена");
+          }}
         />
       )}
       {prescriptionEdit && source.prescriptions && writeEnabled && (
