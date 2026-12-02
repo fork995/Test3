@@ -13,7 +13,7 @@ const context = await chromium.launchPersistentContext(profile, {
   args: ["--no-first-run", "--disable-gpu"],
 });
 const page = context.pages()[0] ?? await context.newPage();
-await page.goto("https://www.app.clevervet.tech", { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+await page.goto("https://app.clevervet.tech", { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
 
 async function snapshot() {
   const found = new Map();
@@ -22,7 +22,7 @@ async function snapshot() {
     if (tab.isClosed()) continue;
     let origin;
     try { origin = new URL(tab.url()).origin; } catch { continue; }
-    if (origin !== "https://www.app.clevervet.tech") continue;
+    if (origin !== "https://www.app.clevervet.tech" && origin !== "https://app.clevervet.tech") continue;
     let value;
     try { value = await tab.evaluate(browserCacheProbe); }
     catch (error) {

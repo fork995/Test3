@@ -17,6 +17,8 @@ test("reads only the two SDK tokens from an original-origin session cache", () =
   } });
   try {
     assert.deepEqual(browserCacheProbe(), { accessToken: "access.payload.signature", idToken: "identity.payload.signature" });
+    Object.defineProperty(globalThis, "location", { configurable: true, value: { origin: "https://app.clevervet.tech" } });
+    assert.deepEqual(browserCacheProbe(), { accessToken: "access.payload.signature", idToken: "identity.payload.signature" });
     Object.defineProperty(globalThis, "location", { configurable: true, value: { origin: "https://other.example" } });
     assert.equal(browserCacheProbe(), null);
   } finally {

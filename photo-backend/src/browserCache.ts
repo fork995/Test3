@@ -3,7 +3,8 @@ export interface BrowserTokens { accessToken: string; idToken: string }
 /** Runs only inside an original CleverVet tab. The SDK cache field names were
  * checked against the public application bundle; they are version-dependent. */
 export function browserCacheProbe(): BrowserTokens | null {
-  if (location.origin !== "https://www.app.clevervet.tech") return null;
+  if (location.origin !== "https://www.app.clevervet.tech" &&
+      location.origin !== "https://app.clevervet.tech") return null;
   const matches: BrowserTokens[] = [];
   let available = 0;
   let unexpected = false;
