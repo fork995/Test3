@@ -6,6 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createConnection } from "node:net";
 import { pathToFileURL } from "node:url";
 import { AdminOidcSession } from "./oidcSession.js";
+import { AdminPhotoUpload, UploadError, patientIdFromUrl, type Level, type UploadPorts } from "./adminPhoto.js";
 
 const derive = promisify(scrypt);
 export interface BrowserControl {
@@ -166,6 +167,19 @@ async function readJson(request: IncomingMessage) {
   }
   return JSON.parse(data) as Record<string, unknown>;
 }
+async function readPhoto(request: IncomingMessage) {
+  const max = 8 * 1024 * 1024;
+  if (request.headers["content-type"] !== "image/jpeg") throw new UploadError("JPEG_REQUIRED", 415);
+  const length = Number(request.headers["content-length"] ?? 0);
+  if (!Number.isFinite(length) || length > max) throw new UploadError("JPEG_TOO_LARGE", 413);
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const chunk of request) {
+    size += (chunk as Buffer).length;
+    if (size > max) throw new UploadError("JPEG_TOO_LARGE", 413);
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
 async function insertBrowserText(text: string): Promise<boolean> {
   return new Promise((resolve, reject) => {
     const socket = createConnection("/dev/shm/clevervet-browser-control.sock");
@@ -209,14 +223,15 @@ function html(response: ServerResponse, panel: boolean, csrf = "") {
   const nonce = randomBytes(18).toString("base64url");
   response.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
-    "Content-Security-Policy": `default-src 'none'; script-src 'self' 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'` });
+    "Content-Security-Policy": `default-src 'none'; script-src 'self' 'nonce-${nonce}'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'` });
   response.end(`<!doctype html><html lang="ru"><meta charset="utf-8"><title>CleverVet admin</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<style>body{font:16px system-ui;max-width:70rem;margin:2rem auto;padding:1rem;color:#16342b;background:#f6faf8}button,input{font:inherit;padding:.7rem;margin:.3rem}button{cursor:pointer}.actions{display:flex;flex-wrap:wrap;gap:.35rem}label{display:block}#message{min-height:2rem}#viewer{margin-top:1rem;padding:1rem;background:#fff;border:1px solid #b8cec5;border-radius:.7rem}#screen{width:100%;aspect-ratio:4/3;background:#17201d;overflow:hidden;touch-action:none}#screen canvas{width:100%!important;height:100%!important;object-fit:contain}#vncPassword{display:inline-block;padding:.45rem;font:1rem ui-monospace,monospace;background:#edf4f1}@media(max-width:600px){body{margin:.25rem auto;padding:.65rem}.actions button{flex:1 1 11rem}#viewer{padding:.5rem}}</style>
+<style>body{font:16px system-ui;max-width:70rem;margin:2rem auto;padding:1rem;color:#16342b;background:#f6faf8}button,input{font:inherit;padding:.7rem;margin:.3rem}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.actions{display:flex;flex-wrap:wrap;gap:.35rem}label{display:block}#message{min-height:2rem}#viewer,.photo-upload{margin-top:1rem;padding:1rem;background:#fff;border:1px solid #b8cec5;border-radius:.7rem}#screen{width:100%;aspect-ratio:4/3;background:#17201d;overflow:hidden;touch-action:none}#screen canvas{width:100%!important;height:100%!important;object-fit:contain}#vncPassword{display:inline-block;padding:.45rem;font:1rem ui-monospace,monospace;background:#edf4f1}.photo-upload .photo-buttons{display:flex;gap:.4rem;flex-wrap:wrap}.photo-upload input[type=url]{box-sizing:border-box;width:100%;margin:.3rem 0}.photo-upload img{display:block;max-width:120px;max-height:120px;object-fit:contain}.photo-log{height:14rem;overflow:auto;background:#111b18;color:#d9f4e3;padding:.7rem;border-radius:.4rem;font:12px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}.photo-log [data-level=ERROR]{color:#ffaaaa}.photo-log [data-level=WARN]{color:#ffe49d}.photo-log [data-level=SUCCESS]{color:#9ef5b9}@media(max-width:600px){body{margin:.25rem auto;padding:.65rem}.actions button{flex:1 1 11rem}#viewer,.photo-upload{padding:.5rem}.photo-upload .photo-buttons button{flex:1 1 9rem}}</style>
 <h1>CleverVet · Orange Pi</h1>${panel ? `<p id="status">Проверка состояния…</p><div class="actions"><button id="start">Открыть Chromium</button>
 <button id="connect">Подключить текущую сессию</button><button id="check">Проверить API</button><button id="stop">Закрыть Chromium</button>
 <button id="showPassword">Показать / скопировать пароль VNC</button><button id="end">Завершить серверную сессию</button><button id="logout">Выйти из админки</button></div>
 <label>Ключ существующего JPEG для проверки HEAD <input id="s3Key" autocomplete="off" spellcheck="false" placeholder="UUID.jpg"></label><button id="headObject">Проверить S3 HEAD</button>
+<section class="photo-upload"><h2>Загрузка фотографии</h2><div class="photo-buttons"><button id="choosePhoto" type="button">Выбрать фото</button><button id="uploadPhoto" type="button" disabled>Загрузить фото</button></div><input id="photoFile" type="file" accept="image/jpeg,image/png,image/heic,image/heif,.jpg,.jpeg,.png,.heic,.heif" hidden><div id="photoInfo"></div><img id="photoPreview" alt="Миниатюра выбранной фотографии" hidden><label>Ссылка на карточку пациента CleverVet<input id="patientUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://app.clevervet.tech/patients/…/treatment-board"></label><h3>Журнал загрузки · DEBUG</h3><div id="photoLog" class="photo-log" role="log" aria-live="polite"></div><button id="copyPhotoLog" type="button">Копировать лог</button><button id="clearPhotoLog" type="button">Очистить</button></section>
 <section id="viewer" hidden><p id="vncStatus">Подключение к Chromium…</p><button id="reconnect" hidden>Повторить подключение noVNC</button><ol id="vncStages" aria-label="Этапы подключения noVNC"></ol><button id="textOpen" type="button">Вставить текст</button><div id="textPanel" hidden><label>Текст для передачи<textarea id="pasteText" rows="4" autocomplete="off"></textarea></label><button id="textSend" type="button">Передать в Chromium</button><button id="textPaste" type="button">Вставить в выбранное поле</button></div><div id="screen" aria-label="Удалённый экран Chromium"></div><p><output id="vncPassword" hidden></output></p></section>` :
 `<form id="login"><label>Пароль администратора <input id="password" type="password" autocomplete="current-password" required></label><button>Войти</button></form>`}
 <p id="message" role="status"></p><script nonce="${nonce}">
@@ -256,7 +271,27 @@ client.addEventListener('securityfailure',event=>{if(rfb!==client)return;failVnc
 client.addEventListener('disconnect',event=>{if(rfb!==client)return;rfb=null;connecting=false;if(connectFailed)return;
 const stageName=connected?'connected':socketOpen?'rfb_handshake':'websocket';stage(stageName,'failed',event.detail?.clean?'Соединение закрыто':'Соединение прервано')});
 }catch(error){if(socket)socket.close();if(generation===vncGeneration)failVnc(currentStage,error,password)}finally{if(generation===vncGeneration)connecting=false}}
-async function refresh(){const r=await fetch('/admin/status');if(r.status===401){location.reload();return}const s=await r.json();const phase=s.browserState.phase;document.getElementById('status').textContent='CleverVet: '+s.authorization+' · Учётная запись: '+(s.subject||'—')+' · API: '+s.api+' · Chromium: '+({ready:'готов',starting:'запускается',stopping:'останавливается',stopped:'остановлен',failed:'ошибка'}[phase]||phase);if(phase==='ready'){void connectVnc()}else{if(!viewer.hidden)disconnectVnc();if(phase==='failed')msg.textContent='Ошибка запуска Chromium: '+s.browserState.reason}}
+let photoBytes=null;let photoBusy=false;let sessionActive=false;let previewUrl='';let lastLogSeq=0;
+const photoFile=document.getElementById('photoFile');const photoUrl=document.getElementById('patientUrl');const uploadPhoto=document.getElementById('uploadPhoto');const photoLog=document.getElementById('photoLog');
+function photoId(value){try{const u=new URL(value);const m=new RegExp('^/patients/([0-9a-f-]{36})(?:/treatment-board)?/?$','i').exec(u.pathname);return u.protocol==='https:'&&['app.clevervet.tech','www.app.clevervet.tech'].includes(u.hostname)&&!u.port&&!u.search&&!u.hash&&!u.username&&!u.password&&m?m[1]:null}catch{return null}}
+function photoReady(){uploadPhoto.disabled=!photoBytes||!photoId(photoUrl.value)||!sessionActive||photoBusy}
+function uploadError(code){const reasons={CLEVERVET_SESSION_UNAVAILABLE:'Подключите текущую сессию Chromium',JWT_VERIFICATION_FAILED:'JWT недействителен или истёк',S3_CREDENTIALS_UNAVAILABLE:'В сессии нет полномочий S3',PATIENT_URL_INVALID:'Некорректная ссылка пациента',PATIENT_DENIED:'Пациент не разрешён серверной конфигурацией',PATIENT_NOT_ACCESSIBLE:'Карточка недоступна текущему пользователю',JPEG_REQUIRED:'Нужен JPEG',JPEG_INVALID:'JPEG повреждён или слишком велик',JPEG_TOO_LARGE:'Файл больше 8 МБ',PATIENT_CHANGED:'Карточка изменилась во время загрузки; PUT отменён',S3_PUT_RESULT_UNCERTAIN:'Результат S3 неизвестен; запись не повторялась',S3_HEAD_MISMATCH:'Загруженный объект не подтвердился',PATIENT_PUT_UNCONFIRMED:'Обновление карточки не подтверждено',UPLOAD_IN_PROGRESS:'Загрузка уже выполняется'};return code+' · '+(reasons[code]||'Проверьте этап и HTTP-статус в журнале')}
+function clientLog(level,message){const at=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,fractionalSecondDigits:3}).replace(',','.');const row=document.createElement('div');row.dataset.level=level;row.textContent='['+at+'] ['+level+'] '+message;photoLog.appendChild(row);while(photoLog.childNodes.length>300)photoLog.firstChild.remove();photoLog.scrollTop=photoLog.scrollHeight}
+async function pollPhotoLog(){try{const r=await post('/admin/photo/events');if(r.status!==200)return;for(const event of r.events){if(event.seq<=lastLogSeq)continue;const row=document.createElement('div');row.dataset.level=event.level;row.textContent='['+new Date(event.at).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,fractionalSecondDigits:3}).replace(',','.')+'] ['+event.level+'] '+event.message;photoLog.appendChild(row);lastLogSeq=event.seq}while(photoLog.childNodes.length>300)photoLog.firstChild.remove();photoLog.scrollTop=photoLog.scrollHeight}catch{}}
+function decodeImage(file){return new Promise((resolve,reject)=>{const src=URL.createObjectURL(file);const img=new Image();img.onload=()=>{URL.revokeObjectURL(src);resolve(img)};img.onerror=()=>{URL.revokeObjectURL(src);reject(Error('IMAGE_DECODE_FAILED'))};img.src=src})}
+function jpegBlob(canvas,quality){return new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality))}
+document.getElementById('choosePhoto').onclick=()=>photoFile.click();photoUrl.oninput=photoReady;
+photoFile.onchange=async()=>{photoBytes=null;photoReady();if(previewUrl)URL.revokeObjectURL(previewUrl);const file=photoFile.files?.[0];if(!file)return;
+try{const name=file.name.toLowerCase();if(!(['.jpg','.jpeg','.png','.heic','.heif'].some(ext=>name.endsWith(ext))||['image/jpeg','image/png','image/heic','image/heif'].includes(file.type)))throw Error('IMAGE_FORMAT_UNSUPPORTED');const image=await decodeImage(file);if(!image.naturalWidth||!image.naturalHeight)throw Error('IMAGE_DECODE_FAILED');let blob=file;
+if(!(name.endsWith('.jpg')||name.endsWith('.jpeg')||file.type==='image/jpeg')){const scale=Math.min(1,4000/Math.max(image.naturalWidth,image.naturalHeight));const canvas=document.createElement('canvas');canvas.width=Math.round(image.naturalWidth*scale);canvas.height=Math.round(image.naturalHeight*scale);canvas.getContext('2d').drawImage(image,0,0,canvas.width,canvas.height);for(const q of [.9,.82,.72,.62]){blob=await jpegBlob(canvas,q);if(blob&&blob.size<=8*1024*1024)break}if(!blob)throw Error('JPEG_CONVERSION_FAILED')}
+if(blob.size>8*1024*1024)throw Error('JPEG_TOO_LARGE');const bytes=new Uint8Array(await blob.arrayBuffer());if(bytes[0]!==255||bytes[1]!==216||bytes.at(-2)!==255||bytes.at(-1)!==217)throw Error('JPEG_INVALID');photoBytes=bytes;previewUrl=URL.createObjectURL(blob);const preview=document.getElementById('photoPreview');preview.src=previewUrl;preview.hidden=false;document.getElementById('photoInfo').textContent=file.name+' · '+blob.size+' байт · '+image.naturalWidth+'×'+image.naturalHeight;clientLog('INFO','JPEG подготовлен, '+blob.size+' bytes');photoReady()}catch(error){document.getElementById('photoInfo').textContent='Не удалось подготовить фотографию';clientLog('ERROR',String(error.message).replace(/[^A-Z_]/g,'').slice(0,40)||'IMAGE_ERROR')}};
+uploadPhoto.onclick=async()=>{const id=photoId(photoUrl.value);if(!id||!photoBytes||photoBusy||!sessionActive)return;
+if(!confirm('Сервер CleverVet может не поддерживать условное обновление. Даже повторная проверка перед PUT не исключает параллельное изменение карточки. Подтвердить одну реальную запись для разрешённого тестового пациента?'))return;
+photoBusy=true;photoReady();clientLog('INFO','Начата загрузка фотографии');const poll=setInterval(()=>void pollPhotoLog(),300);
+try{const r=await fetch('/admin/photo/upload',{method:'POST',headers:{'Content-Type':'image/jpeg','X-CSRF-Token':csrf,'X-Patient-Id':id,'X-Patient-Url':photoUrl.value,'X-Confirm-Conflict-Risk':'yes'},body:photoBytes});const value=await r.json();await pollPhotoLog();if(r.status!==200)clientLog('ERROR',uploadError(value.error||'UPLOAD_FAILED'));else clientLog('SUCCESS','Контрольный GET подтвердил сохранение')}catch{clientLog('ERROR','NETWORK_RESULT_UNCERTAIN · Проверьте карточку перед повтором')}finally{clearInterval(poll);photoBusy=false;photoReady()}};
+document.getElementById('copyPhotoLog').onclick=async()=>{try{await navigator.clipboard.writeText(photoLog.innerText)}catch{clientLog('WARN','Не удалось скопировать журнал')}};
+document.getElementById('clearPhotoLog').onclick=async()=>{await post('/admin/photo/clear');photoLog.replaceChildren()};
+async function refresh(){const r=await fetch('/admin/status');if(r.status===401){location.reload();return}const s=await r.json();sessionActive=s.authorization==='active'&&s.s3Credentials===true;photoReady();const phase=s.browserState.phase;document.getElementById('status').textContent='CleverVet: '+s.authorization+' · Учётная запись: '+(s.subject||'—')+' · API: '+s.api+' · Chromium: '+({ready:'готов',starting:'запускается',stopping:'останавливается',stopped:'остановлен',failed:'ошибка'}[phase]||phase);if(phase==='ready'){void connectVnc()}else{if(!viewer.hidden)disconnectVnc();if(phase==='failed')msg.textContent='Ошибка запуска Chromium: '+s.browserState.reason}}
 reconnect.onclick=()=>{clearTimeout(connectTimer);clearTimeout(frameTimer);const current=rfb;rfb=null;if(current)current.disconnect();screen.replaceChildren();connectFailed=false;connected=false;socketOpen=false;reconnect.hidden=true;void connectVnc()};
 const textPanel=document.getElementById('textPanel');const pasteText=document.getElementById('pasteText');
 document.getElementById('textOpen').onclick=()=>{textPanel.hidden=!textPanel.hidden;if(!textPanel.hidden)pasteText.focus()};
@@ -269,9 +304,11 @@ void refresh();setInterval(()=>void refresh(),5000);` :
 `document.getElementById('login').onsubmit=async e=>{e.preventDefault();const input=document.getElementById('password');const r=await post('/admin/login',{password:input.value});input.value='';if(r.status===200)location.reload();else msg.textContent='Неверный пароль или временная блокировка.'}`}
 </script></html>`);
 }
-export function createAdminServer(passwordRecord: string, browser: BrowserControl, oidc = new AdminOidcSession()) {
-  const sessions = new Map<string, { csrf: string; expires: number }>();
+export function createAdminServer(passwordRecord: string, browser: BrowserControl, oidc = new AdminOidcSession(),
+  photoOptions: { allowedIds?: ReadonlySet<string>; ports?: UploadPorts } = {}) {
+  const sessions = new Map<string, { csrf: string; expires: number; events: Array<{ seq: number; at: string; level: Level; message: string }>; nextEvent: number }>();
   const attempts = new Map<string, { count: number; since: number }>();
+  let uploadBusy = false;
   return createServer(async (request, response) => {
     const host = request.headers.host;
     if (!host || !/^((127\.0\.0\.1)|(localhost)):\d+$/.test(host)) return send(response, 403, { error: "LOCAL_ONLY" });
@@ -292,7 +329,7 @@ export function createAdminServer(passwordRecord: string, browser: BrowserContro
       if (!await matches(password, passwordRecord)) { state.count++; attempts.set(ip, state); return send(response, 401, { error: "AUTH_INVALID" }); }
       attempts.delete(ip);
       const id = randomBytes(32).toString("base64url");
-      sessions.set(id, { csrf: randomBytes(24).toString("base64url"), expires: Date.now() + 60 * 60_000 });
+      sessions.set(id, { csrf: randomBytes(24).toString("base64url"), expires: Date.now() + 60 * 60_000, events: [], nextEvent: 0 });
       response.setHeader("Set-Cookie", `cv_admin=${id}; HttpOnly; SameSite=Strict; Path=/admin; Max-Age=3600`);
       return send(response, 200, { statusText: "Вход выполнен" });
     }
@@ -301,6 +338,30 @@ export function createAdminServer(passwordRecord: string, browser: BrowserContro
       { ...oidc.status(), browser: browser.running(), browserState: await browser.status() });
     if (request.method !== "POST" || request.headers["x-csrf-token"] !== session.csrf)
       return send(response, 403, { error: "CSRF_DENIED" });
+    if (uploadBusy && ["/admin/browser/stop", "/admin/session/end", "/admin/logout"].includes(request.url ?? ""))
+      return send(response, 409, { error: "UPLOAD_IN_PROGRESS" });
+    if (request.url === "/admin/photo/events") return send(response, 200, { events: session.events });
+    if (request.url === "/admin/photo/clear") { session.events.length = 0; return send(response, 200, { statusText: "OK" }); }
+    if (request.url === "/admin/photo/upload") {
+      if (uploadBusy) return send(response, 409, { error: "UPLOAD_IN_PROGRESS" });
+      const url = request.headers["x-patient-url"];
+      const id = typeof url === "string" ? patientIdFromUrl(url) : undefined;
+      if (!id || id !== request.headers["x-patient-id"]) return send(response, 400, { error: "PATIENT_URL_INVALID" });
+      if (!photoOptions.allowedIds?.has(id)) return send(response, 403, { error: "PATIENT_DENIED" });
+      if (request.headers["x-confirm-conflict-risk"] !== "yes") return send(response, 400, { error: "CONFLICT_RISK_NOT_CONFIRMED" });
+      uploadBusy = true;
+      try {
+        const jpeg = await readPhoto(request);
+        const upload = new AdminPhotoUpload(oidc, photoOptions.allowedIds, (level, message) => {
+          session.events.push({ seq: ++session.nextEvent, at: new Date().toISOString(), level, message });
+          if (session.events.length > 300) session.events.shift();
+        }, photoOptions.ports);
+        return send(response, 200, await upload.upload(id, jpeg, true));
+      } catch (error) {
+        const code = error instanceof UploadError ? error.code : "UPLOAD_FAILED";
+        return send(response, error instanceof UploadError ? error.status : 502, { error: code });
+      } finally { uploadBusy = false; }
+    }
     if (request.url === "/admin/vnc/password") {
       if (!browser.running()) return send(response, 409, { error: "BROWSER_NOT_RUNNING" });
       const password = browser.password();
@@ -361,7 +422,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const browser = createBrowserControl(process.env.BROWSER_LAUNCH_SCRIPT,
     browserDurationMs(process.env.ADMIN_BROWSER_MINUTES), process.env.VNC_PASSWORD_FILE);
   const oidc = new AdminOidcSession();
-  const server = createAdminServer(record, browser, oidc);
+  const allowedIds = new Set((process.env.ADMIN_PHOTO_ALLOWED_PATIENT_IDS ?? "").split(",").map(id => id.trim()).filter(Boolean));
+  const server = createAdminServer(record, browser, oidc, { allowedIds });
   server.listen(8788, "127.0.0.1");
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => { oidc.clear(); void browser.stop().then(() => server.close()); });
 }

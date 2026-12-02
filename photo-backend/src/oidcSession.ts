@@ -190,4 +190,23 @@ export class AdminOidcSession {
     }
     return results;
   }
+  async photoAuthority() {
+    this.status();
+    if (!this.stored) throw Error("CLEVERVET_SESSION_UNAVAILABLE");
+    let access: JWTPayload, id: JWTPayload;
+    try { [access, id] = await Promise.all([
+      this.verify(this.stored.accessToken, { issuer, audience, jwksUrl }),
+      this.verify(this.stored.idToken, { issuer, audience: originalClientId, jwksUrl }),
+    ]); } catch { this.expire(); throw Error("JWT_VERIFICATION_FAILED"); }
+    if (!access.sub || access.sub !== id.sub || !access.exp || !id.exp ||
+      Math.min(access.exp, id.exp) * 1000 <= Date.now()) {
+      this.expire();
+      throw Error("JWT_VERIFICATION_FAILED");
+    }
+    let credentials: ReturnType<typeof storageCredentials>;
+    try { credentials = storageCredentials(id); }
+    catch { throw Error("S3_CREDENTIALS_UNAVAILABLE"); }
+    return { accessToken: this.stored.accessToken, credentials,
+      expiresIn: Math.floor((Math.min(access.exp, id.exp) * 1000 - Date.now()) / 1000) };
+  }
 }

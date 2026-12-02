@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Script } from "node:vm";
 import { createAdminServer, createBrowserControl, hashAdminPassword, type BrowserControl } from "./admin.js";
+import type { AdminOidcSession } from "./oidcSession.js";
+import type { UploadPorts } from "./adminPhoto.js";
 
 test("exited launch is reported as failed and can be restarted", async () => {
   const control = createBrowserControl(process.execPath, 300_000);
@@ -11,6 +13,51 @@ test("exited launch is reported as failed and can be restarted", async () => {
   assert.equal(control.start(), true);
   await control.stop();
   assert.equal((await control.status()).phase, "stopped");
+});
+
+test("admin photo route requires cookie, CSRF, allowlist and explicit risk confirmation", async () => {
+  const patientId = "0199b348-7e74-74bd-a1db-9988380ed670";
+  const jpeg = Uint8Array.from([255,216,255,192,0,17,8,0,2,0,3,3,1,17,0,2,17,0,3,17,0,255,217]);
+  let patient = { id: patientId, photo: "old", clinical: "synthetic" };
+  let s3Put = 0;
+  const oidc = { status: () => ({ authorization: "active", s3Credentials: true }),
+    photoAuthority: async () => ({ accessToken: "synthetic", credentials: { accessKeyId: "synthetic", secretAccessKey: "synthetic" }, expiresIn: 100 }) } as AdminOidcSession;
+  const ports: UploadPorts = {
+    async getPatient() { return { patient: { ...patient }, status: 200, ms: 1 }; },
+    async putPatient(_token, _id, updated) { patient = updated as typeof patient; return { status: 200, ms: 1 }; },
+    async putObject() { s3Put++; return { status: 200, ms: 1 }; },
+    async headObject() { return { status: 200, ms: 1, size: jpeg.length }; },
+  };
+  const browser: BrowserControl = { start: () => true, stop: async () => {}, running: () => false, password: () => undefined,
+    status: async () => ({ phase: "stopped" }) };
+  const server = createAdminServer(await hashAdminPassword("synthetic-admin-password-123"), browser, oidc,
+    { allowedIds: new Set([patientId]), ports });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw Error("No address");
+    const base = `http://127.0.0.1:${address.port}`;
+    const route = base + "/admin/photo/upload";
+    const headers = { "Content-Type": "image/jpeg", "X-Patient-Id": patientId,
+      "X-Patient-Url": `https://app.clevervet.tech/patients/${patientId}/treatment-board`,
+      "X-Confirm-Conflict-Risk": "yes" };
+    assert.equal((await fetch(route, { method: "POST", headers, body: jpeg })).status, 401);
+    const login = await fetch(base + "/admin/login", { method: "POST", body: JSON.stringify({ password: "synthetic-admin-password-123" }) });
+    const cookie = login.headers.get("set-cookie")?.split(";")[0]; assert.ok(cookie);
+    const page = await (await fetch(base + "/admin", { headers: { Cookie: cookie } })).text();
+    assert.match(page, /Загрузка фотографии/); assert.match(page, /Журнал загрузки · DEBUG/);
+    const csrf = /const csrf="([A-Za-z0-9_-]+)"/.exec(page)?.[1]; assert.ok(csrf);
+    assert.equal((await fetch(route, { method: "POST", headers: { ...headers, Cookie: cookie }, body: jpeg })).status, 403);
+    assert.equal((await fetch(route, { method: "POST", headers: { ...headers, Cookie: cookie, "X-CSRF-Token": csrf,
+      "X-Confirm-Conflict-Risk": "no" }, body: jpeg })).status, 400);
+    assert.equal(s3Put, 0);
+    const result = await fetch(route, { method: "POST", headers: { ...headers, Cookie: cookie, "X-CSRF-Token": csrf }, body: jpeg });
+    assert.equal(result.status, 200); assert.equal(s3Put, 1);
+    assert.equal((await result.json()).confirmed, true);
+    const log = await (await fetch(base + "/admin/photo/events", { method: "POST", headers: { Cookie: cookie, "X-CSRF-Token": csrf } })).json();
+    assert.ok(log.events.some((event: { message: string }) => event.message.includes("S3 PutObject")));
+    assert.ok(log.events.every((event: { message: string }) => !event.message.includes("synthetic") && !event.message.includes(patientId)));
+  } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
 test("admin protects browser connection, token checks and VNC password", async () => {

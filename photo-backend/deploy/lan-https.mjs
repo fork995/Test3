@@ -72,7 +72,8 @@ const server = createServer({ key, cert, minVersion: "TLSv1.2" }, async (request
   if (route.vnc && request.method !== "GET" && request.method !== "HEAD") return deny(response);
   if (route.vnc && !await authorized(request)) return deny(response);
   const upstream = httpRequest({ hostname: "127.0.0.1", port: route.port, path: route.path,
-    method: request.method, headers: forwardedHeaders(request, route.port), timeout: 15000 }, upstreamResponse => {
+    method: request.method, headers: forwardedHeaders(request, route.port),
+    timeout: route.path === "/admin/photo/upload" ? 120000 : 15000 }, upstreamResponse => {
     const headers = { ...upstreamResponse.headers, "strict-transport-security": "max-age=31536000",
       "x-content-type-options": "nosniff" };
     // Safari does not consistently match a same-origin wss: URL against CSP 'self'.

@@ -1,0 +1,183 @@
+import { createHash, randomUUID } from "node:crypto";
+import { HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import type { AdminOidcSession } from "./oidcSession.js";
+
+const api = "https://backend.clevervet.tech/api";
+const bucket = "clevervet-patient-photos";
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export type Level = "DEBUG" | "INFO" | "WARN" | "ERROR" | "SUCCESS";
+export class UploadError extends Error { constructor(readonly code: string, readonly status = 400) { super(code); } }
+export function patientIdFromUrl(input: string): string | undefined {
+  try { const url = new URL(input);
+    if (url.protocol !== "https:" || !["app.clevervet.tech", "www.app.clevervet.tech"].includes(url.hostname) ||
+      url.port || url.username || url.password || url.search || url.hash) return;
+    const match = /^\/patients\/([^/]+)(?:\/treatment-board)?\/?$/.exec(url.pathname);
+    return match && uuid.test(match[1]) ? match[1] : undefined;
+  } catch { return; }
+}
+export function jpegDimensions(bytes: Uint8Array) {
+  if (bytes.length < 16 || bytes.length > 8 * 1024 * 1024 || bytes[0] !== 255 || bytes[1] !== 216 ||
+    bytes.at(-2) !== 255 || bytes.at(-1) !== 217) return;
+  let at = 2;
+  while (at + 4 < bytes.length - 2) {
+    if (bytes[at++] !== 255) return;
+    while (bytes[at] === 255) at++;
+    const marker = bytes[at++];
+    if (marker === 218) return;
+    const length = bytes[at] * 256 + bytes[at + 1];
+    if (length < 2 || at + length > bytes.length - 2) return;
+    if ([192, 193, 194, 195, 198, 199, 201, 202].includes(marker)) {
+      const height = bytes[at + 3] * 256 + bytes[at + 4];
+      const width = bytes[at + 5] * 256 + bytes[at + 6];
+      return width > 0 && height > 0 && width <= 20000 && height <= 20000 ? { width, height } : undefined;
+    }
+    at += length;
+  }
+}
+type Patient = Record<string, unknown> & { id: string; photo?: unknown };
+export interface UploadPorts {
+  getPatient(token: string, id: string): Promise<{ patient: Patient; etag?: string; status: number; ms: number }>;
+  putPatient(token: string, id: string, patient: Patient, etag?: string): Promise<{ status: number; ms: number }>;
+  putObject(credentials: { accessKeyId: string; secretAccessKey: string; sessionToken?: string }, key: string, jpeg: Uint8Array): Promise<{ status: number; ms: number }>;
+  headObject(credentials: { accessKeyId: string; secretAccessKey: string; sessionToken?: string }, key: string): Promise<{ status: number; ms: number; size?: number }>;
+}
+const ms = (start: number) => Math.round(performance.now() - start);
+async function location(token: string, id: string) {
+  const headers = { Authorization: `Bearer ${token}`, Accept: "application/json" };
+  const options = { headers, cache: "no-store" as const, redirect: "error" as const, signal: AbortSignal.timeout(10000) };
+  let branchesResponse: Response;
+  try { branchesResponse = await fetch(api + "/branches", options); }
+  catch { throw new UploadError("BRANCH_GET_NETWORK", 502); }
+  if (!branchesResponse.ok) throw new UploadError(`BRANCH_GET_HTTP_${branchesResponse.status}`, 502);
+  const branches: unknown = await branchesResponse.json();
+  if (!Array.isArray(branches)) throw new UploadError("BRANCH_FORMAT_UNEXPECTED", 502);
+  for (const rawBranch of branches) {
+    if (!rawBranch || typeof rawBranch !== "object") continue;
+    const branch = rawBranch as Record<string, unknown>;
+    if (typeof branch.id !== "string" || !uuid.test(branch.id)) continue;
+    const departments = Array.isArray(branch.departments) ? branch.departments : [];
+    for (const rawDepartment of departments) {
+      if (!rawDepartment || typeof rawDepartment !== "object") continue;
+      const department = rawDepartment as Record<string, unknown>;
+      if (typeof department.id !== "string" || !uuid.test(department.id)) continue;
+      let response: Response;
+      try { response = await fetch(`${api}/branches/${branch.id}/departments/${department.id}/patients`, options); }
+      catch { throw new UploadError("PATIENT_LIST_NETWORK", 502); }
+      if (!response.ok) continue;
+      const list: unknown = await response.json();
+      if (Array.isArray(list) && list.some(item => item && typeof item === "object" && (item as { id?: unknown }).id === id))
+        return { branch: branch.id, department: department.id };
+    }
+  }
+  throw new UploadError("PATIENT_NOT_ACCESSIBLE", 404);
+}
+export const realUploadPorts: UploadPorts = {
+  async getPatient(token, id) {
+    const { branch, department } = await location(token, id);
+    const start = performance.now();
+    let response: Response;
+    try { response = await fetch(`${api}/branches/${branch}/departments/${department}/patients/${id}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) }); }
+    catch { throw new UploadError("PATIENT_GET_NETWORK", 502); }
+    if (response.status !== 200) throw new UploadError(`PATIENT_GET_HTTP_${response.status}`, 502);
+    const patient: unknown = await response.json();
+    if (!patient || typeof patient !== "object" || Array.isArray(patient) || (patient as Patient).id !== id)
+      throw new UploadError("PATIENT_FORMAT_UNEXPECTED", 502);
+    return { patient: patient as Patient, etag: response.headers.get("etag") ?? undefined, status: response.status, ms: ms(start) };
+  },
+  async putPatient(token, id, patient, etag) {
+    const { branch, department } = await location(token, id);
+    const start = performance.now();
+    const response = await fetch(`${api}/branches/${branch}/departments/${department}/patients/${id}`, {
+      method: "PUT", headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json",
+        ...(etag ? { "If-Match": etag } : {}) }, body: JSON.stringify(patient), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) });
+    await response.body?.cancel().catch(() => {});
+    return { status: response.status, ms: ms(start) };
+  },
+  async putObject(credentials, key, jpeg) {
+    const client = new S3Client({ region: "ru-central1", endpoint: "https://storage.yandexcloud.net", forcePathStyle: true, credentials, maxAttempts: 1 });
+    const start = performance.now();
+    try { const result = await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: jpeg, ContentType: "image/jpeg" }));
+      return { status: result.$metadata.httpStatusCode ?? 200, ms: ms(start) };
+    } catch (error) { const value = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      const signature = ["SignatureDoesNotMatch", "InvalidAccessKeyId", "InvalidToken"].includes(value.name ?? "");
+      throw new UploadError(signature ? "S3_SIGNATURE_INVALID" : value.$metadata?.httpStatusCode ?
+        `S3_PUT_HTTP_${value.$metadata.httpStatusCode}` : "S3_PUT_NETWORK", 502);
+    } finally { client.destroy(); }
+  },
+  async headObject(credentials, key) {
+    const client = new S3Client({ region: "ru-central1", endpoint: "https://storage.yandexcloud.net", forcePathStyle: true, credentials, maxAttempts: 1 });
+    const start = performance.now();
+    try { const result = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+      return { status: result.$metadata.httpStatusCode ?? 200, ms: ms(start), size: result.ContentLength };
+    } catch (error) { const value = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      const signature = ["SignatureDoesNotMatch", "InvalidAccessKeyId", "InvalidToken"].includes(value.name ?? "");
+      throw new UploadError(signature ? "S3_SIGNATURE_INVALID" : value.$metadata?.httpStatusCode ?
+        `S3_HEAD_HTTP_${value.$metadata.httpStatusCode}` : "S3_HEAD_NETWORK", 502);
+    } finally { client.destroy(); }
+  },
+};
+const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export class AdminPhotoUpload {
+  private busy = false;
+  constructor(private readonly oidc: AdminOidcSession, private readonly allowed: ReadonlySet<string>,
+    private readonly emit: (level: Level, message: string) => void, private readonly ports: UploadPorts = realUploadPorts) {}
+  async upload(id: string, jpeg: Uint8Array, riskConfirmed: boolean) {
+    if (this.busy) throw new UploadError("UPLOAD_IN_PROGRESS", 409);
+    if (!this.allowed.has(id) || !uuid.test(id)) throw new UploadError("PATIENT_DENIED", 403);
+    if (!riskConfirmed) throw new UploadError("CONFLICT_RISK_NOT_CONFIRMED");
+    if (!jpegDimensions(jpeg)) throw new UploadError("JPEG_INVALID", 415);
+    this.busy = true;
+    let uploaded = false;
+    try {
+      this.emit("INFO", "Проверка серверной сессии");
+      let authority: Awaited<ReturnType<AdminOidcSession["photoAuthority"]>>;
+      try { authority = await this.oidc.photoAuthority(); }
+      catch (error) { const message = error instanceof Error ? error.message : "";
+        throw new UploadError(["CLEVERVET_SESSION_UNAVAILABLE", "JWT_VERIFICATION_FAILED", "S3_CREDENTIALS_UNAVAILABLE"].includes(message)
+          ? message : "JWT_VERIFICATION_FAILED", 401); }
+      this.emit("DEBUG", `JWT: valid, expires_in=${authority.expiresIn}s`);
+      const before = await this.ports.getPatient(authority.accessToken, id);
+      this.emit("DEBUG", `Patient GET: HTTP ${before.status}, ${before.ms} ms`);
+      this.emit("DEBUG", `Patient photo: ${typeof before.patient.photo === "string" && before.patient.photo ? "present" : "absent"}`);
+      this.emit("INFO", `JPEG подготовлен, ${jpeg.length} bytes`);
+      const key = `${randomUUID()}.jpg`;
+      const photo = `https://storage.yandexcloud.net/${bucket}/${key}`;
+      try {
+        const put = await this.ports.putObject(authority.credentials, key, jpeg);
+        uploaded = true;
+        this.emit("DEBUG", `S3 PutObject: HTTP ${put.status}, ${put.ms} ms`);
+      } catch (error) {
+        if (!(error instanceof UploadError) || error.code !== "S3_PUT_NETWORK") throw error;
+        this.emit("WARN", "S3 PutObject: ответ не получен; проверка HEAD без повтора записи");
+        try { const check = await this.ports.headObject(authority.credentials, key);
+          if (check.status !== 200 || check.size !== jpeg.length) throw Error("HEAD_MISMATCH");
+          uploaded = true;
+          this.emit("DEBUG", `S3 HEAD после неопределённого PUT: HTTP ${check.status}, ${check.ms} ms`);
+        } catch { throw new UploadError("S3_PUT_RESULT_UNCERTAIN", 502); }
+      }
+      const head = await this.ports.headObject(authority.credentials, key);
+      this.emit("DEBUG", `S3 HEAD: HTTP ${head.status}, ${head.ms} ms`);
+      if (head.status !== 200 || head.size !== jpeg.length) throw new UploadError("S3_HEAD_MISMATCH", 502);
+      const current = await this.ports.getPatient(authority.accessToken, id);
+      this.emit("DEBUG", `Patient recheck: HTTP ${current.status}, ${current.ms} ms`);
+      if (digest(before.patient) !== digest(current.patient) || before.etag !== current.etag)
+        throw new UploadError("PATIENT_CHANGED", 409);
+      let putStatus: number | undefined;
+      try { const result = await this.ports.putPatient(authority.accessToken, id, { ...current.patient, photo }, current.etag);
+        putStatus = result.status; this.emit("DEBUG", `CleverVet PUT: HTTP ${result.status}, ${result.ms} ms`);
+      } catch { this.emit("WARN", "CleverVet PUT: результат неоднозначен, выполняется контрольный GET"); }
+      const confirmed = await this.ports.getPatient(authority.accessToken, id);
+      this.emit("DEBUG", `Patient final GET: HTTP ${confirmed.status}, ${confirmed.ms} ms`);
+      if (confirmed.patient.photo !== photo || digest({ ...confirmed.patient, photo: before.patient.photo }) !== digest(before.patient))
+        throw new UploadError(putStatus ? `PATIENT_PUT_HTTP_${putStatus}` : "PATIENT_PUT_UNCONFIRMED", 502);
+      this.emit("SUCCESS", "Фотография успешно сохранена");
+      return { confirmed: true, photo, putStatus: putStatus ?? null };
+    } catch (error) {
+      if (uploaded) this.emit("WARN", "S3 PutObject выполнен; карточка может остаться без новой фотографии");
+      const code = error instanceof UploadError ? error.code : "UPLOAD_FAILED";
+      this.emit("ERROR", code);
+      throw error instanceof UploadError ? error : new UploadError(code, 502);
+    } finally { this.busy = false; }
+  }
+}
