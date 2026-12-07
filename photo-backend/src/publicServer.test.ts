@@ -6,11 +6,12 @@ import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { generateKeyPair, SignJWT } from "jose";
 import sharp from "sharp";
-import type { UploadPorts } from "./adminPhoto.js";
+import { UploadError, type UploadPorts } from "./adminPhoto.js";
 import { audience, issuer, originalClientId } from "./oidcSession.js";
 import { createPublicServer, parseGrants, verifyPhotoIdentity } from "./publicServer.js";
 
 const grant = { subject: "synthetic|vet", patientId: randomUUID(), branchId: randomUUID(), departmentId: randomUUID() };
+const activeCard: { id: string; status: string } = { id: randomUUID(), status: "ACTIVE" };
 const origin = "https://fork995.github.io";
 const trusted = await generateKeyPair("RS256");
 const other = await generateKeyPair("RS256");
@@ -29,27 +30,31 @@ async function jwt(aud: string, { subject = grant.subject, expires = "10m", key 
 }
 
 async function setup(t: TestContext, { enabled = true, etag = '"version"' as string | null, putStatus = 200,
-  getDenied = false, changeBeforePut = false, ambiguousPut = false, applied = undefined as boolean | undefined } = {}) {
+  getDenied = false, changeBeforePut = false, ambiguousPut = false, applied = undefined as boolean | undefined,
+  card = activeCard as typeof activeCard | null, cardBeforePut = undefined as typeof activeCard | null | undefined,
+  patientDepartmentId = grant.departmentId } = {}) {
   const calls: string[] = [];
   let photo: string | undefined;
   let size: number | undefined;
   let unrelated = "before";
+  let currentCard = card;
+  let upstreamDepartmentId: string | undefined;
   const ports: UploadPorts = {
     async getPatient(token, id) {
       calls.push("GET");
       assert.equal(id, grant.patientId);
       assert.equal(token, headers.authorization.slice(7));
-      if (getDenied) {
-        const { UploadError } = await import("./adminPhoto.js");
+      if (getDenied || upstreamDepartmentId !== patientDepartmentId)
         throw new UploadError("PATIENT_DENIED", 403);
-      }
-      return { patient: { id, photo, unrelated }, etag: etag ?? undefined, status: 200, ms: 1 };
+      return { patient: { id, photo, unrelated, card: currentCard },
+        etag: etag ?? undefined, status: 200, ms: 1 };
     },
     async putPatient(token, _id, patient, version) {
       calls.push("PUT");
       assert.equal(token, headers.authorization.slice(7));
       assert.equal(version, etag?.startsWith('"') ? etag : undefined);
-      assert.deepEqual(patient, { id: grant.patientId, photo: patient.photo, unrelated: changeBeforePut ? "fresh" : "before" });
+      assert.deepEqual(patient, { id: grant.patientId, photo: patient.photo, card: currentCard,
+        unrelated: changeBeforePut ? "fresh" : "before" });
       if (applied ?? putStatus === 200) photo = patient.photo as string;
       if (ambiguousPut) throw Error("Response lost");
       return { status: putStatus, ms: 1 };
@@ -64,10 +69,16 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
     async headObject() {
       calls.push("S3 HEAD");
       if (changeBeforePut) unrelated = "fresh";
+      if (cardBeforePut !== undefined) currentCard = cardBeforePut;
       return { status: 200, ms: 1, size };
     },
   };
-  const server = createPublicServer({ grants: enabled ? [grant] : [], ports: () => ports,
+  const server = createPublicServer({ grants: enabled ? [grant] : [], ports: location => {
+    assert.equal(location.branchId, grant.branchId);
+    assert.equal(location.departmentId, grant.departmentId);
+    upstreamDepartmentId = location.departmentId;
+    return ports;
+  },
     verify: (access, id) => verifyPhotoIdentity(access, id, async () => trusted.publicKey) });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -133,6 +144,56 @@ test("checks access before S3", async t => {
   const denied = await setup(t, { getDenied: true });
   assert.equal((await denied.post()).status, 403);
   assert.deepEqual(denied.calls, ["GET"]);
+});
+
+test("does not grant a newly admitted patient based on an existing department grant", async t => {
+  const { post, calls } = await setup(t);
+  const response = await post({ ...headers, "x-patient-id": randomUUID() });
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "PATIENT_DENIED" });
+  assert.deepEqual(calls, []);
+});
+
+test("a valid token pair and a readable active card do not grant writes to another employee", async t => {
+  const { post, calls } = await setup(t);
+  const subject = "synthetic|no-photo-grant";
+  const response = await post({ ...headers, authorization: `Bearer ${await jwt(audience, { subject })}`,
+    "x-clevervet-id-token": await jwt(originalClientId, { subject }) });
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "PATIENT_DENIED" });
+  assert.deepEqual(calls, []);
+});
+
+test("a patient moved to another department is denied on the original scoped GET", async t => {
+  const { post, calls } = await setup(t, { patientDepartmentId: randomUUID() });
+  const response = await post();
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "PATIENT_DENIED" });
+  assert.deepEqual(calls, ["GET"]);
+});
+
+test("requires a confirmed active medical card before uploading any bytes to S3", async t => {
+  for (const card of [null, { ...activeCard, status: "DISCHARGED" }, { ...activeCard, status: "ARCHIVED" },
+    { ...activeCard, status: "UNKNOWN" }, { ...activeCard, id: "" }]) {
+    const { post, calls } = await setup(t, { card });
+    const response = await post();
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error: "PATIENT_CARD_NOT_ACTIVE" });
+    assert.deepEqual(calls, ["GET"]);
+  }
+});
+
+test("does not send PUT after discharge or a change of active medical card during upload", async t => {
+  for (const [cardBeforePut, status, error] of [
+    [{ ...activeCard, status: "DISCHARGED" }, 403, "PATIENT_CARD_NOT_ACTIVE"],
+    [{ ...activeCard, id: randomUUID() }, 409, "PATIENT_CHANGED"],
+  ] as const) {
+    const { post, calls } = await setup(t, { cardBeforePut });
+    const response = await post();
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { error });
+    assert.deepEqual(calls, ["GET", "S3 PUT", "S3 HEAD", "GET"]);
+  }
 });
 
 test("uses a fresh card after S3 HEAD and permits missing or weak ETag", async t => {

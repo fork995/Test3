@@ -82,6 +82,19 @@ function token(value: unknown): value is string {
   return typeof value === "string" && value.length <= 8192 && tokenPattern.test(value);
 }
 
+function activeCardId(patient: Record<string, unknown>) {
+  const card = patient.card;
+  if (!card || typeof card !== "object" || Array.isArray(card)) return undefined;
+  const { id, status } = card as Record<string, unknown>;
+  return status === "ACTIVE" && typeof id === "string" && uuid.test(id) ? id.toLowerCase() : undefined;
+}
+
+function checkActiveCard(patient: Record<string, unknown>, previous?: Record<string, unknown>) {
+  const id = activeCardId(patient);
+  if (!id) throw new UploadError("PATIENT_CARD_NOT_ACTIVE", 403);
+  if (previous && activeCardId(previous) !== id) throw new UploadError("PATIENT_CHANGED", 409);
+}
+
 function storageFailureCodes(error: unknown, depth = 0): string[] {
   if (!(error instanceof Error) || depth === 4) return [];
   const code = (error as Error & { code?: unknown }).code;
@@ -178,7 +191,7 @@ export function createPublicServer({ grants, verify = verifyPhotoIdentity, ports
       let outcome: Outcome;
       try {
         const upload = new AdminPhotoUpload({ photoAuthority: async () => ({ accessToken, credentials, expiresIn }) },
-          new Set([id]), () => {}, ports(grant));
+          new Set([id]), () => {}, ports(grant), checkActiveCard);
         const result = await upload.upload(id, jpeg, true);
         outcome = { status: 200, body: { confirmed: result.confirmed, photo: result.photo } };
       } catch (error) {

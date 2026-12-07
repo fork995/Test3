@@ -133,7 +133,8 @@ export const realUploadPorts = createUploadPorts();
 export class AdminPhotoUpload {
   private busy = false;
   constructor(private readonly oidc: Pick<AdminOidcSession, "photoAuthority">, private readonly allowed: ReadonlySet<string>,
-    private readonly emit: (level: Level, message: string) => void, private readonly ports: UploadPorts = realUploadPorts) {}
+    private readonly emit: (level: Level, message: string) => void, private readonly ports: UploadPorts = realUploadPorts,
+    private readonly checkCard?: (patient: Patient, previous?: Patient) => void) {}
   async upload(id: string, jpeg: Uint8Array, riskConfirmed: boolean) {
     if (this.busy) throw new UploadError("UPLOAD_IN_PROGRESS", 409);
     if (!this.allowed.has(id) || !uuid.test(id)) throw new UploadError("PATIENT_DENIED", 403);
@@ -150,6 +151,7 @@ export class AdminPhotoUpload {
           ? message : "JWT_VERIFICATION_FAILED", 401); }
       this.emit("DEBUG", `JWT: valid, expires_in=${authority.expiresIn}s`);
       const before = await this.ports.getPatient(authority.accessToken, id);
+      this.checkCard?.(before.patient);
       this.emit("DEBUG", `Patient GET: HTTP ${before.status}, ${before.ms} ms`);
       this.emit("DEBUG", `Patient photo: ${typeof before.patient.photo === "string" && before.patient.photo ? "present" : "absent"}`);
       this.emit("INFO", `JPEG подготовлен, ${jpeg.length} bytes`);
@@ -174,6 +176,7 @@ export class AdminPhotoUpload {
       this.emit("DEBUG", `S3 HEAD: HTTP ${head.status}, ${head.ms} ms`);
       if (head.status !== 200 || head.size !== jpeg.length) throw new UploadError("S3_HEAD_MISMATCH", 502);
       const current = await this.ports.getPatient(authority.accessToken, id);
+      this.checkCard?.(current.patient, before.patient);
       this.emit("DEBUG", `Patient recheck: HTTP ${current.status}, ${current.ms} ms`);
       if (before.patient.photo !== current.patient.photo)
         throw new UploadError("PATIENT_CHANGED", 409);
