@@ -1,0 +1,33 @@
+[Unit]
+Description=CleverVet photo API
+After=network.target
+
+[Service]
+Type=exec
+DynamicUser=yes
+WorkingDirectory=/opt/clevervet-photo/current
+ExecStart=/opt/clevervet-photo/bin/node dist/publicServer.js
+Environment=NODE_ENV=production
+EnvironmentFile=-/etc/clevervet-photo/public.env
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=80s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+MemoryMax=512M
+TasksMax=32
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=30
+
+[Install]
+WantedBy=multi-user.target

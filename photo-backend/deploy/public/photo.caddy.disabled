@@ -1,0 +1,10 @@
+@photo {
+	path /api/test/photo
+	method POST OPTIONS
+}
+handle @photo {
+	request_body {
+		max_size 8388608
+	}
+	import clevervet_backend
+}

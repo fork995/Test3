@@ -7,9 +7,9 @@ import { HeadObjectCommand, S3Client } from "@aws-sdk/client-s3";
 export const issuer = "https://dev-l4aq9wjx.eu.auth0.com/";
 export const audience = "https://api.clevervet.tech";
 export const callbackUrl = "http://localhost:8788/admin/oidc/callback";
-const jwksUrl = `${issuer}.well-known/jwks.json`;
+export const jwksUrl = `${issuer}.well-known/jwks.json`;
 const apiUrl = "https://backend.clevervet.tech/api/branches";
-const originalClientId = "Hwatqjc3fRO6qJRGrd0NK2F27ePXiygY";
+export const originalClientId = "Hwatqjc3fRO6qJRGrd0NK2F27ePXiygY";
 export interface OidcSettings { clientId: string; clientSecret?: string }
 export type TokenVerifier = (token: string, config: OidcConfig) => Promise<JWTPayload>;
 type Stored = { accessToken: string; idToken: string; subject: string; expiresAt: number;

@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import { HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import type { AdminOidcSession } from "./oidcSession.js";
+import type { PatientLocation } from "./patientApi.js";
 
 const api = "https://backend.clevervet.tech/api";
 const bucket = "clevervet-patient-photos";
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export type Level = "DEBUG" | "INFO" | "WARN" | "ERROR" | "SUCCESS";
 export class UploadError extends Error { constructor(readonly code: string, readonly status = 400) { super(code); } }
 export function patientIdFromUrl(input: string): string | undefined {
@@ -71,22 +72,30 @@ async function location(token: string, id: string) {
   }
   throw new UploadError("PATIENT_NOT_ACCESSIBLE", 404);
 }
-export const realUploadPorts: UploadPorts = {
+export function createUploadPorts(fixedLocation?: PatientLocation): UploadPorts {
+  const locate = fixedLocation
+    ? async () => ({ branch: fixedLocation.branchId, department: fixedLocation.departmentId })
+    : location;
+  return {
   async getPatient(token, id) {
-    const { branch, department } = await location(token, id);
+    const { branch, department } = await locate(token, id);
     const start = performance.now();
     let response: Response;
     try { response = await fetch(`${api}/branches/${branch}/departments/${department}/patients/${id}`, {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) }); }
     catch { throw new UploadError("PATIENT_GET_NETWORK", 502); }
-    if (response.status !== 200) throw new UploadError(`PATIENT_GET_HTTP_${response.status}`, 502);
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => {});
+      if (fixedLocation && [401, 403, 404].includes(response.status)) throw new UploadError("PATIENT_DENIED", 403);
+      throw new UploadError(`PATIENT_GET_HTTP_${response.status}`, 502);
+    }
     const patient: unknown = await response.json();
     if (!patient || typeof patient !== "object" || Array.isArray(patient) || (patient as Patient).id !== id)
       throw new UploadError("PATIENT_FORMAT_UNEXPECTED", 502);
     return { patient: patient as Patient, etag: response.headers.get("etag") ?? undefined, status: response.status, ms: ms(start) };
   },
   async putPatient(token, id, patient, etag) {
-    const { branch, department } = await location(token, id);
+    const { branch, department } = await locate(token, id);
     const start = performance.now();
     const response = await fetch(`${api}/branches/${branch}/departments/${department}/patients/${id}`, {
       method: "PUT", headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json",
@@ -97,7 +106,7 @@ export const realUploadPorts: UploadPorts = {
   async putObject(credentials, key, jpeg) {
     const client = new S3Client({ region: "ru-central1", endpoint: "https://storage.yandexcloud.net", forcePathStyle: true, credentials, maxAttempts: 1 });
     const start = performance.now();
-    try { const result = await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: jpeg, ContentType: "image/jpeg" }));
+    try { const result = await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: jpeg, ContentType: "image/jpeg" }), { abortSignal: AbortSignal.timeout(10000) });
       return { status: result.$metadata.httpStatusCode ?? 200, ms: ms(start) };
     } catch (error) { const value = error as { name?: string; $metadata?: { httpStatusCode?: number } };
       const signature = ["SignatureDoesNotMatch", "InvalidAccessKeyId", "InvalidToken"].includes(value.name ?? "");
@@ -108,7 +117,7 @@ export const realUploadPorts: UploadPorts = {
   async headObject(credentials, key) {
     const client = new S3Client({ region: "ru-central1", endpoint: "https://storage.yandexcloud.net", forcePathStyle: true, credentials, maxAttempts: 1 });
     const start = performance.now();
-    try { const result = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    try { const result = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: AbortSignal.timeout(10000) });
       return { status: result.$metadata.httpStatusCode ?? 200, ms: ms(start), size: result.ContentLength };
     } catch (error) { const value = error as { name?: string; $metadata?: { httpStatusCode?: number } };
       const signature = ["SignatureDoesNotMatch", "InvalidAccessKeyId", "InvalidToken"].includes(value.name ?? "");
@@ -116,12 +125,15 @@ export const realUploadPorts: UploadPorts = {
         `S3_HEAD_HTTP_${value.$metadata.httpStatusCode}` : "S3_HEAD_NETWORK", 502);
     } finally { client.destroy(); }
   },
-};
+  };
+}
+export const realUploadPorts = createUploadPorts();
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export class AdminPhotoUpload {
   private busy = false;
-  constructor(private readonly oidc: AdminOidcSession, private readonly allowed: ReadonlySet<string>,
-    private readonly emit: (level: Level, message: string) => void, private readonly ports: UploadPorts = realUploadPorts) {}
+  constructor(private readonly oidc: Pick<AdminOidcSession, "photoAuthority">, private readonly allowed: ReadonlySet<string>,
+    private readonly emit: (level: Level, message: string) => void, private readonly ports: UploadPorts = realUploadPorts,
+    private readonly requireConditionalUpdate = false) {}
   async upload(id: string, jpeg: Uint8Array, riskConfirmed: boolean) {
     if (this.busy) throw new UploadError("UPLOAD_IN_PROGRESS", 409);
     if (!this.allowed.has(id) || !uuid.test(id)) throw new UploadError("PATIENT_DENIED", 403);
@@ -138,6 +150,8 @@ export class AdminPhotoUpload {
           ? message : "JWT_VERIFICATION_FAILED", 401); }
       this.emit("DEBUG", `JWT: valid, expires_in=${authority.expiresIn}s`);
       const before = await this.ports.getPatient(authority.accessToken, id);
+      if (this.requireConditionalUpdate && !/^"[^"\r\n]+"$/.test(before.etag ?? ""))
+        throw new UploadError("CONDITIONAL_UPDATE_UNAVAILABLE", 503);
       this.emit("DEBUG", `Patient GET: HTTP ${before.status}, ${before.ms} ms`);
       this.emit("DEBUG", `Patient photo: ${typeof before.patient.photo === "string" && before.patient.photo ? "present" : "absent"}`);
       this.emit("INFO", `JPEG подготовлен, ${jpeg.length} bytes`);
@@ -167,6 +181,11 @@ export class AdminPhotoUpload {
       try { const result = await this.ports.putPatient(authority.accessToken, id, { ...current.patient, photo }, current.etag);
         putStatus = result.status; this.emit("DEBUG", `CleverVet PUT: HTTP ${result.status}, ${result.ms} ms`);
       } catch { this.emit("WARN", "CleverVet PUT: результат неоднозначен, выполняется контрольный GET"); }
+      if (this.requireConditionalUpdate && putStatus !== undefined) {
+        if ([401, 403, 404].includes(putStatus)) throw new UploadError("PATIENT_DENIED", 403);
+        if ([409, 412].includes(putStatus)) throw new UploadError("PATIENT_CHANGED", 409);
+        if (![200, 204].includes(putStatus)) throw new UploadError("PATIENT_UPDATE_FAILED", 502);
+      }
       const confirmed = await this.ports.getPatient(authority.accessToken, id);
       this.emit("DEBUG", `Patient final GET: HTTP ${confirmed.status}, ${confirmed.ms} ms`);
       if (confirmed.patient.photo !== photo || digest({ ...confirmed.patient, photo: before.patient.photo }) !== digest(before.patient))
