@@ -8,6 +8,8 @@ DynamicUser=yes
 WorkingDirectory=/opt/clevervet-photo/current
 ExecStart=/opt/clevervet-photo/bin/node dist/publicServer.js
 Environment=NODE_ENV=production
+# Give the AWS SDK a home path when the dynamic account has no passwd entry.
+Environment=HOME=/nonexistent
 EnvironmentFile=-/etc/clevervet-photo/public.env
 Restart=on-failure
 RestartSec=3s
