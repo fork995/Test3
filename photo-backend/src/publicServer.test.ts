@@ -28,11 +28,12 @@ async function jwt(aud: string, { subject = grant.subject, expires = "10m", key 
     .setAudience(aud).setExpirationTime(expires).sign(key);
 }
 
-async function setup(t: TestContext, { enabled = true, etag = '"version"' as string | undefined, putStatus = 200,
-  getDenied = false } = {}) {
+async function setup(t: TestContext, { enabled = true, etag = '"version"' as string | null, putStatus = 200,
+  getDenied = false, changeBeforePut = false, ambiguousPut = false, applied = undefined as boolean | undefined } = {}) {
   const calls: string[] = [];
   let photo: string | undefined;
   let size: number | undefined;
+  let unrelated = "before";
   const ports: UploadPorts = {
     async getPatient(token, id) {
       calls.push("GET");
@@ -42,14 +43,15 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
         const { UploadError } = await import("./adminPhoto.js");
         throw new UploadError("PATIENT_DENIED", 403);
       }
-      return { patient: { id, photo, unrelated: "same" }, etag, status: 200, ms: 1 };
+      return { patient: { id, photo, unrelated }, etag: etag ?? undefined, status: 200, ms: 1 };
     },
     async putPatient(token, _id, patient, version) {
       calls.push("PUT");
       assert.equal(token, headers.authorization.slice(7));
-      assert.equal(version, etag);
-      assert.equal(patient.unrelated, "same");
-      if (putStatus === 200) photo = patient.photo as string;
+      assert.equal(version, etag?.startsWith('"') ? etag : undefined);
+      assert.deepEqual(patient, { id: grant.patientId, photo: patient.photo, unrelated: changeBeforePut ? "fresh" : "before" });
+      if (applied ?? putStatus === 200) photo = patient.photo as string;
+      if (ambiguousPut) throw Error("Response lost");
       return { status: putStatus, ms: 1 };
     },
     async putObject(credentials, _key, bytes) {
@@ -59,7 +61,11 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
       size = bytes.length;
       return { status: 200, ms: 1 };
     },
-    async headObject() { calls.push("S3 HEAD"); return { status: 200, ms: 1, size }; },
+    async headObject() {
+      calls.push("S3 HEAD");
+      if (changeBeforePut) unrelated = "fresh";
+      return { status: 200, ms: 1, size };
+    },
   };
   const server = createPublicServer({ grants: enabled ? [grant] : [], ports: () => ports,
     verify: (access, id) => verifyPhotoIdentity(access, id, async () => trusted.publicKey) });
@@ -123,15 +129,34 @@ test("rejects a malformed JPEG and oversized body before any upstream operation"
   assert.deepEqual(calls, []);
 });
 
-test("checks access before S3 and requires a strong ETag", async t => {
+test("checks access before S3", async t => {
   const denied = await setup(t, { getDenied: true });
-  const unavailable = await setup(t, { etag: 'W/"weak"' });
   assert.equal((await denied.post()).status, 403);
-  const response = await unavailable.post();
-  assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { error: "CONDITIONAL_UPDATE_UNAVAILABLE" });
   assert.deepEqual(denied.calls, ["GET"]);
-  assert.deepEqual(unavailable.calls, ["GET"]);
+});
+
+test("uses a fresh card after S3 HEAD and permits missing or weak ETag", async t => {
+  for (const etag of [null, 'W/"weak"']) {
+    const { post, calls } = await setup(t, { etag, changeBeforePut: true });
+    const response = await post();
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as { confirmed: boolean }).confirmed, true);
+    assert.deepEqual(calls, ["GET", "S3 PUT", "S3 HEAD", "GET", "PUT", "GET"]);
+  }
+});
+
+test("resolves ambiguous PUT with GET and never repeats PUT for the same request", async t => {
+  for (const options of [{ ambiguousPut: true }, { putStatus: 500, applied: true }, { ambiguousPut: true, applied: false }]) {
+    const { post, calls } = await setup(t, options);
+    const response = await post();
+    assert.equal(response.status, options.applied === false ? 502 : 200);
+    const result = await response.json();
+    if (options.applied === false) assert.deepEqual(result, { error: "PATIENT_PUT_UNCONFIRMED" });
+    const repeated = await post();
+    assert.equal(repeated.status, response.status);
+    assert.deepEqual(await repeated.json(), result);
+    assert.deepEqual(calls, ["GET", "S3 PUT", "S3 HEAD", "GET", "PUT", "GET"]);
+  }
 });
 
 test("returns upstream write denial and conflict as failures", async t => {

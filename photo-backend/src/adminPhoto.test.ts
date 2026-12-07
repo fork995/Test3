@@ -17,7 +17,7 @@ test("patient URL is exact and never used as a request target", () => {
   assert.equal(jpegDimensions(Uint8Array.from([255,216,255,217])), undefined);
 });
 
-test("confirmed synthetic upload makes one S3 PUT and one patient PUT, then checks all fields", async () => {
+test("confirmed synthetic upload makes one S3 PUT and one patient PUT, then checks photo", async () => {
   let patient = { id, photo: "old", clinical: "synthetic" };
   let s3Put = 0, patientPut = 0, head = 0;
   const events: string[] = [];
@@ -40,11 +40,11 @@ test("confirmed synthetic upload makes one S3 PUT and one patient PUT, then chec
   assert.ok(events.every(event => !event.includes("synthetic") && !event.includes(id)));
 });
 
-test("card change before PUT leaves uploaded object and never updates patient", async () => {
+test("a photo changed by another writer before PUT is preserved", async () => {
   let gets = 0, patientPut = 0, s3Put = 0;
   const events: string[] = [];
   const ports: UploadPorts = {
-    async getPatient() { gets++; return { patient: { id, photo: "old", clinical: gets === 1 ? "before" : "changed" }, status: 200, ms: 1 }; },
+    async getPatient() { gets++; return { patient: { id, photo: gets === 1 ? "old" : "changed" }, status: 200, ms: 1 }; },
     async putPatient() { patientPut++; return { status: 200, ms: 1 }; },
     async putObject() { s3Put++; return { status: 200, ms: 1 }; },
     async headObject() { return { status: 200, ms: 1, size: jpeg.length }; },

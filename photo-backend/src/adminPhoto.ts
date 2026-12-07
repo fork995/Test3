@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { HeadObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import type { AdminOidcSession } from "./oidcSession.js";
 import type { PatientLocation } from "./patientApi.js";
@@ -128,12 +128,10 @@ export function createUploadPorts(fixedLocation?: PatientLocation): UploadPorts 
   };
 }
 export const realUploadPorts = createUploadPorts();
-const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export class AdminPhotoUpload {
   private busy = false;
   constructor(private readonly oidc: Pick<AdminOidcSession, "photoAuthority">, private readonly allowed: ReadonlySet<string>,
-    private readonly emit: (level: Level, message: string) => void, private readonly ports: UploadPorts = realUploadPorts,
-    private readonly requireConditionalUpdate = false) {}
+    private readonly emit: (level: Level, message: string) => void, private readonly ports: UploadPorts = realUploadPorts) {}
   async upload(id: string, jpeg: Uint8Array, riskConfirmed: boolean) {
     if (this.busy) throw new UploadError("UPLOAD_IN_PROGRESS", 409);
     if (!this.allowed.has(id) || !uuid.test(id)) throw new UploadError("PATIENT_DENIED", 403);
@@ -150,8 +148,6 @@ export class AdminPhotoUpload {
           ? message : "JWT_VERIFICATION_FAILED", 401); }
       this.emit("DEBUG", `JWT: valid, expires_in=${authority.expiresIn}s`);
       const before = await this.ports.getPatient(authority.accessToken, id);
-      if (this.requireConditionalUpdate && !/^"[^"\r\n]+"$/.test(before.etag ?? ""))
-        throw new UploadError("CONDITIONAL_UPDATE_UNAVAILABLE", 503);
       this.emit("DEBUG", `Patient GET: HTTP ${before.status}, ${before.ms} ms`);
       this.emit("DEBUG", `Patient photo: ${typeof before.patient.photo === "string" && before.patient.photo ? "present" : "absent"}`);
       this.emit("INFO", `JPEG подготовлен, ${jpeg.length} bytes`);
@@ -175,21 +171,20 @@ export class AdminPhotoUpload {
       if (head.status !== 200 || head.size !== jpeg.length) throw new UploadError("S3_HEAD_MISMATCH", 502);
       const current = await this.ports.getPatient(authority.accessToken, id);
       this.emit("DEBUG", `Patient recheck: HTTP ${current.status}, ${current.ms} ms`);
-      if (digest(before.patient) !== digest(current.patient) || before.etag !== current.etag)
+      if (before.patient.photo !== current.patient.photo)
         throw new UploadError("PATIENT_CHANGED", 409);
+      const etag = /^"[^"\r\n]*"$/.test(current.etag ?? "") ? current.etag : undefined;
       let putStatus: number | undefined;
-      try { const result = await this.ports.putPatient(authority.accessToken, id, { ...current.patient, photo }, current.etag);
+      try { const result = await this.ports.putPatient(authority.accessToken, id, { ...current.patient, photo }, etag);
         putStatus = result.status; this.emit("DEBUG", `CleverVet PUT: HTTP ${result.status}, ${result.ms} ms`);
       } catch { this.emit("WARN", "CleverVet PUT: результат неоднозначен, выполняется контрольный GET"); }
-      if (this.requireConditionalUpdate && putStatus !== undefined) {
-        if ([401, 403, 404].includes(putStatus)) throw new UploadError("PATIENT_DENIED", 403);
-        if ([409, 412].includes(putStatus)) throw new UploadError("PATIENT_CHANGED", 409);
-        if (![200, 204].includes(putStatus)) throw new UploadError("PATIENT_UPDATE_FAILED", 502);
-      }
-      const confirmed = await this.ports.getPatient(authority.accessToken, id);
+      if (putStatus === 401 || putStatus === 403 || putStatus === 404) throw new UploadError("PATIENT_DENIED", 403);
+      if (putStatus === 409 || putStatus === 412) throw new UploadError("PATIENT_CHANGED", 409);
+      let confirmed: Awaited<ReturnType<UploadPorts["getPatient"]>>;
+      try { confirmed = await this.ports.getPatient(authority.accessToken, id); }
+      catch { throw new UploadError("PATIENT_PUT_UNCONFIRMED", 502); }
       this.emit("DEBUG", `Patient final GET: HTTP ${confirmed.status}, ${confirmed.ms} ms`);
-      if (confirmed.patient.photo !== photo || digest({ ...confirmed.patient, photo: before.patient.photo }) !== digest(before.patient))
-        throw new UploadError(putStatus ? `PATIENT_PUT_HTTP_${putStatus}` : "PATIENT_PUT_UNCONFIRMED", 502);
+      if (confirmed.patient.photo !== photo) throw new UploadError("PATIENT_PUT_UNCONFIRMED", 502);
       this.emit("SUCCESS", "Фотография успешно сохранена");
       return { confirmed: true, photo, putStatus: putStatus ?? null };
     } catch (error) {

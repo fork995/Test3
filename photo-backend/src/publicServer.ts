@@ -169,7 +169,7 @@ export function createPublicServer({ grants, verify = verifyPhotoIdentity, ports
       let outcome: Outcome;
       try {
         const upload = new AdminPhotoUpload({ photoAuthority: async () => ({ accessToken, credentials, expiresIn }) },
-          new Set([id]), () => {}, ports(grant), true);
+          new Set([id]), () => {}, ports(grant));
         const result = await upload.upload(id, jpeg, true);
         outcome = { status: 200, body: { confirmed: result.confirmed, photo: result.photo } };
       } catch (error) {
