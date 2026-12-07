@@ -1,5 +1,8 @@
 export const PHOTO_UPLOAD_UNAVAILABLE =
-  "Сохранение фотографии пока недоступно: Object Storage не разрешает загрузку с GitHub Pages (CORS 403), а текущая сессия не предоставляет разрешённые S3-учётные данные.";
+  "Сохранение фотографии недоступно в этой сессии.";
+
+export const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
+export const PHOTO_PICKER_TYPES = "image/jpeg,image/png,image/webp,image/avif,image/heic,image/heif,.heic,.heif";
 
 export interface PreparedPatientPhoto {
   blob: Blob;
@@ -23,13 +26,13 @@ export function containedImageSize(width: number, height: number, limit = 1600) 
   };
 }
 
-export function supportedPatientPhoto(file: Pick<File, "type" | "size">) {
+export function supportedPatientPhoto(file: Pick<File, "type" | "size"> & Partial<Pick<File, "name">>) {
+  const type = file.type.toLowerCase();
   return (
     file.size > 0 &&
     file.size <= 30 * 1024 * 1024 &&
-    ["image/jpeg", "image/png", "image/heic", "image/heif"].includes(
-      file.type.toLowerCase(),
-    )
+    (PHOTO_PICKER_TYPES.split(",").includes(type) ||
+      ((!type || type === "application/octet-stream") && /\.(?:jpe?g|png|webp|avif|heic|heif)$/i.test(file.name ?? "")))
   );
 }
 
@@ -57,13 +60,13 @@ export async function preparePatientPhoto(
 ): Promise<PreparedPatientPhoto> {
   if (!supportedPatientPhoto(file))
     throw new Error(
-      "Выберите JPEG, PNG, HEIC или HEIF размером не более 30 МБ.",
+      "Выберите JPEG, PNG, WebP, AVIF, HEIC или HEIF размером не более 30 МБ.",
     );
   const source = await decodeWithImage(file);
   const { width, height } = containedImageSize(
     source.naturalWidth,
     source.naturalHeight,
-    limit,
+    Math.min(limit, 3200),
   );
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -73,15 +76,11 @@ export async function preparePatientPhoto(
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
   context.drawImage(source, 0, 0, width, height);
-  const blob = await new Promise<Blob>((resolve, reject) =>
-    canvas.toBlob(
-      (value) =>
-        value
-          ? resolve(value)
-          : reject(new Error("Не удалось преобразовать изображение в JPEG.")),
-      "image/jpeg",
-      quality,
-    ),
-  );
-  return { blob, width, height };
+  for (const compression of [quality, Math.min(quality, 0.65)]) {
+    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/jpeg", compression));
+    if (!blob?.size || blob.type !== "image/jpeg")
+      throw new Error("Не удалось преобразовать изображение в JPEG.");
+    if (blob.size <= MAX_PHOTO_BYTES) return { blob, width, height };
+  }
+  throw new Error("После сжатия JPEG превышает 8 МБ. Выберите изображение меньшего размера.");
 }

@@ -100,7 +100,8 @@ it("only allowlisted preferences and the minimal auth session can use persistent
   expect(archive).toContain("/archive/medical-records");
   expect(source.match(/fetchImpl\(/g)).toHaveLength(9);
   const photoBackend = readFileSync(join(root, "src/photoBackend.ts"), "utf8");
-  expect(photoBackend).toContain('https://192.168.3.108:8443/api/test/photo');
+  expect(photoBackend).toContain("https://vetbackend.space/api/test/photo");
+  expect(photoBackend).toContain("X-CleverVet-ID-Token");
   expect(photoBackend).not.toMatch(/localStorage|sessionStorage|document\.cookie|storage\.yandexcloud\.net/);
   const authImport = readFileSync(join(root, "src/authImport.ts"), "utf8");
   const stayAuth = readFileSync(join(root, "src/stayAuth.ts"), "utf8");
@@ -127,18 +128,20 @@ it("only allowlisted preferences and the minimal auth session can use persistent
   expect(stayUserscript).toContain("GM_deleteValue(STORAGE_KEY)");
   const authSession = readFileSync(join(root, "src/authSession.ts"), "utf8");
   expect(authSession).toContain("accessToken");
-  expect(authSession).not.toMatch(/refreshToken|refresh_token|password|profile/);
+  expect(authSession).not.toMatch(/\bidToken\b|refreshToken|refresh_token|password|profile/);
 });
 it("limits production resources to local assets and the CleverVet API", () => {
   const html = readFileSync(join(root, "index.html"), "utf8");
   expect(html).toContain("connect-src 'self' https://backend.clevervet.tech");
-  expect(html).toContain("https://192.168.3.108:8443");
+  expect(html).toContain("https://vetbackend.space/api/test/photo");
+  expect(html).not.toContain("https://192.168.3.108:8443");
   expect(html).not.toMatch(/<script[^>]+src=["']https?:/);
   expect(html).not.toMatch(/<link[^>]+href=["']https?:/);
   expect(html).toContain(
     "img-src 'self' data: blob: https://storage.yandexcloud.net/clevervet-patient-photos/",
   );
-  expect(source.replaceAll("https://192.168.3.108:8443/api/test/photo", "")).not.toMatch(/https?:\/\/(?!backend\.clevervet\.tech)/);
+  expect(source.replaceAll("https://vetbackend.space/api/test/photo", "")
+    .replaceAll("https://dev-l4aq9wjx.eu.auth0.com/", "")).not.toMatch(/https?:\/\/(?!backend\.clevervet\.tech)/);
 });
 it("uses relative Vite base for GitHub Pages and ships no env files", () => {
   expect(viteConfig.base).toBe("./");

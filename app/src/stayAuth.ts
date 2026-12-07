@@ -7,6 +7,7 @@ export const STAY_TRANSFER_MAX_AGE_MS = 3 * 60 * 1000;
 export type StayAuthTransfer = {
   version: 1;
   token: string;
+  idToken?: string;
   capturedAt: number;
   expiresAt: number;
 };
@@ -38,7 +39,8 @@ export function parseStayAuthTransfer(
     expiresAt <= now
   )
     return null;
-  return { version: 1, token, capturedAt, expiresAt };
+  const idToken = typeof candidate.idToken === "string" && candidate.idToken.length <= 8192 ? candidate.idToken : undefined;
+  return { version: 1, token, capturedAt, expiresAt, ...(idToken ? { idToken } : {}) };
 }
 
 export function requestStayAuth() {

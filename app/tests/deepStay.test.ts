@@ -55,3 +55,19 @@ it('deletes stale transfers without sending them', async () => {
   expect(store.has(key)).toBe(false);
   dom.window.close();
 });
+
+it('captures only a pair from one original CleverVet session', async () => {
+  const dom = new JSDOM('<body></body>', { url: 'https://app.clevervet.tech/', runScripts: 'outside-only' });
+  const w = dom.window as any;
+  w.sessionStorage.setItem('unrelated', JSON.stringify({ access_token: 'old.payload.signature' }));
+  w.localStorage.setItem('current', JSON.stringify({ authzData: 'access.payload.signature',
+    authnResult: { id_token: 'identity.payload.signature' } }));
+  w.GM_setValue = vi.fn(async () => {});
+  w.setTimeout = (fn: () => void) => { fn(); return 1; };
+  w.eval(script);
+  await tick();
+  expect(w.GM_setValue).toHaveBeenCalledWith(key, expect.objectContaining({
+    token: 'access.payload.signature', idToken: 'identity.payload.signature',
+  }));
+  dom.window.close();
+});

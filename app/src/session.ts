@@ -16,11 +16,13 @@ import { createEntityApi, type EntityApi } from "./entityApi";
 import { createEntityService } from "./entities";
 import { normalizePatients } from "./model";
 import type { Belonging } from "./belongings";
-import { createLocalPhotoUpload } from "./photoBackend";
+import { createPublicPhotoUpload, PhotoResultUnknown } from "./photoBackend";
+import { patientPhotoUrl } from "./PatientPhoto";
 // Session composition keeps the unchanged GET client separate from the mutation transport.
 export function createSessionApi(
   token: string,
   fetchImpl: typeof fetch = fetch,
+  photoIdToken?: string,
 ): Source {
   const reader = createApi(token, fetchImpl);
   let session: Source;
@@ -38,7 +40,8 @@ export function createSessionApi(
   const prescriptionApi = createPrescriptionApi(token, fetchImpl, () =>
     session.close(),
   );
-  const photoUpload = createLocalPhotoUpload(token, fetchImpl);
+  const photoUpload = createPublicPhotoUpload(token, photoIdToken, fetchImpl);
+  photoIdToken = undefined;
   token = "";
   session = compose(
     reader,
@@ -60,7 +63,7 @@ function compose(
   entityApi: EntityApi,
   archive: ArchiveApi,
   prescriptionApi: PrescriptionApi,
-  photoUpload?: ReturnType<typeof createLocalPhotoUpload>,
+  photoUpload?: ReturnType<typeof createPublicPhotoUpload>,
 ): Source {
   const contexts = new Map<string, [string, string]>();
   async function guarded<T>(promise: Promise<T>): Promise<T> {
@@ -131,10 +134,30 @@ function compose(
     ...reader,
     ...(photoUpload ? { uploadPhoto: async (patientId: string, jpeg: Blob, branchId: string, departmentId: string) => {
       if (closed) throw new ApiError("Cancelled");
-      const photo = await photoUpload.upload(patientId, jpeg);
-      const fresh = await guarded(reader.patients(branchId, departmentId, undefined, true));
-      if (!fresh.some(patient => patient.id === patientId && patient.photo === photo))
-        throw Error("Сервер подтвердил загрузку, но прямой GET пациента не показал новое фото. Проверьте карточку перед повтором.");
+      const readPhoto = async () => {
+        const fresh = await guarded(reader.patients(branchId, departmentId, undefined, true));
+        const patient = fresh.find(entry => entry.id === patientId);
+        if (!patient || closed) throw new ApiError(closed ? "Cancelled" : "InvalidResponse");
+        return patientPhotoUrl(patient.photo);
+      };
+      let photo: string;
+      try {
+        photo = await photoUpload.upload(patientId, jpeg);
+      } catch (error) {
+        if (!(error instanceof PhotoResultUnknown) || closed) throw error;
+        const observed = await readPhoto().catch(() => undefined);
+        if (closed) throw new ApiError("Cancelled");
+        throw new PhotoResultUnknown(
+          observed === undefined
+            ? `${error.message} Обновите карточку и проверьте фото перед новой попыткой.`
+            : `${error.message} Карточка перечитана. Проверьте её фото перед новой попыткой.`,
+          observed,
+        );
+      }
+      const observed = await readPhoto().catch(() => undefined);
+      if (closed) throw new ApiError("Cancelled");
+      if (observed !== undefined && observed !== photo)
+        throw new PhotoResultUnknown("Сервер подтвердил загрузку, но в свежей карточке отображается другое фото. Проверьте карточку перед новой попыткой.", observed);
       return photo;
     } } : {}),
     results,

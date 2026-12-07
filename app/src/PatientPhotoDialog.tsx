@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { Patient } from "./model";
 import { patientPhotoUrl } from "./PatientPhoto";
+import { PhotoResultUnknown } from "./photoBackend";
 import {
+  PHOTO_PICKER_TYPES,
   PHOTO_UPLOAD_UNAVAILABLE,
   preparePatientPhoto,
   type PreparedPatientPhoto,
@@ -15,18 +17,19 @@ export function PatientPhotoDialog({
   processor = preparePatientPhoto,
   upload,
   onSaved,
-  confirmRisk = () => true,
+  onReconciled,
 }: {
   patient: Patient;
   onClose: () => void;
   processor?: Processor;
   upload?: (patientId: string, jpeg: Blob) => Promise<string>;
   onSaved?: (photo: string) => void;
-  confirmRisk?: () => boolean;
+  onReconciled?: (photo: string | null) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const previewRef = useRef<string | null>(null);
   const sequence = useRef(0);
+  const saving = useRef(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [prepared, setPrepared] = useState<PreparedPatientPhoto | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,7 +49,7 @@ export function PatientPhotoDialog({
   }, []);
 
   async function choose(file?: File) {
-    if (!file) return;
+    if (!file || saving.current) return;
     const current = ++sequence.current;
     setBusy(true);
     setError("");
@@ -73,18 +76,28 @@ export function PatientPhotoDialog({
   }
 
   async function save() {
-    if (!prepared || busy) return;
+    if (!prepared || busy || saving.current) return;
     if (!upload) { setError(PHOTO_UPLOAD_UNAVAILABLE); return; }
-    if (!confirmRisk()) return;
+    const current = sequence.current;
+    saving.current = true;
     setBusy(true); setError(""); setStage("Загрузка фотографии…");
     try {
       const photo = await upload(patient.id, prepared.blob);
+      if (current !== sequence.current) return;
       if (!patientPhotoUrl(photo)) throw Error("Backend не подтвердил сохранение фотографии.");
       onSaved?.(photo);
       onClose();
     } catch (cause) {
+      if (current !== sequence.current) return;
+      if (cause instanceof PhotoResultUnknown) {
+        setPrepared(null);
+        if (cause.observedPhoto !== undefined) onReconciled?.(cause.observedPhoto);
+      }
       setError(cause instanceof Error ? cause.message : "Не удалось сохранить фотографию.");
-    } finally { setBusy(false); setStage(""); }
+    } finally {
+      saving.current = false;
+      if (current === sequence.current) { setBusy(false); setStage(""); }
+    }
   }
 
   return (
@@ -125,12 +138,16 @@ export function PatientPhotoDialog({
       )}
 
       <label className="secondary full patient-photo-picker">
-        {busy ? "Подготовка изображения…" : "Выбрать изображение"}
+        {busy && !stage ? "Подготовка изображения…" : "Выбрать изображение"}
         <input
           type="file"
-          accept="image/jpeg,image/png,image/heic,image/heif"
+          accept={PHOTO_PICKER_TYPES}
           disabled={busy}
-          onChange={(event) => void choose(event.target.files?.[0])}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            void choose(file);
+          }}
         />
       </label>
       {prepared && (

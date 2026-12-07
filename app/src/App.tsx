@@ -16,6 +16,7 @@ import {
   clearAuthImportParameter,
   clipboardReadMessage,
   jwtExpiresAt,
+  readAuthInput,
   tokenExpiryWarning,
 } from "./authImport";
 import {
@@ -324,6 +325,7 @@ function Connect({
     token: string,
     origin: AuthOrigin,
     transferredExpiresAt: number | null = null,
+    idToken?: string,
   ) {
     const demo = origin === "demo";
     const quick = origin === "clipboard";
@@ -356,7 +358,8 @@ function Connect({
     busyRef.current = true;
     setBusy(true);
     setError("");
-    const source = demo ? createDemoSession(big) : createSessionApi(token);
+    const source = demo ? createDemoSession(big) : createSessionApi(token, fetch, idToken);
+    idToken = undefined;
     pending.current = source;
     try {
       const branches = await source.branches();
@@ -408,7 +411,8 @@ function Connect({
     if (busy) return;
     let token = input.current?.value || "";
     if (input.current) input.current.value = "";
-    await connectToken(token, demo ? "demo" : "manual");
+    const imported = readAuthInput(token);
+    await connectToken(imported.token, demo ? "demo" : "manual", null, imported.idToken);
     token = "";
   }
   async function importClipboard() {
@@ -420,9 +424,8 @@ function Connect({
       return;
     }
     try {
-      let token = (await navigator.clipboard.readText()).trim();
-      await connectToken(token, "clipboard");
-      token = "";
+      const imported = readAuthInput((await navigator.clipboard.readText()).trim());
+      await connectToken(imported.token, "clipboard", null, imported.idToken);
     } catch (error) {
       setError(clipboardReadMessage(error));
     }
@@ -435,7 +438,7 @@ function Connect({
       const transfer = parseStayAuthTransfer(detail);
       if (!transfer) return;
       stayAttempted.current = true;
-      void connectToken(transfer.token, "stay");
+      void connectToken(transfer.token, "stay", null, transfer.idToken);
     };
     const bridgeReady = () => requestStayAuth();
     window.addEventListener(STAY_TOKEN_EVENT, receive);

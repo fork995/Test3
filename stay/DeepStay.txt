@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         newest — Stay Auth Bridge
 // @namespace    https://fork995.github.io/Test3/
-// @version      13.1.0
-// @description  Извлекает access_token и скрывает кнопку после входа
+// @version      13.2.0
+// @description  Передаёт токены текущего сеанса CleverVet в Test3
 // @match        https://app.clevervet.tech/*
 // @match        https://www.app.clevervet.tech/*
 // @match        https://fork995.github.io/Test3/*
@@ -25,7 +25,7 @@
     const BRIDGE_KEY = 'clevervet_test3_auth_bridge_v1';
 
     // --- Сторона Test3 ---
-    if (location.hostname === 'fork995.github.io') {
+    if (location.origin === 'https://fork995.github.io' && location.pathname.startsWith('/Test3/')) {
         // The app validates transferred credentials through its API.
 
         let sending = false;
@@ -66,23 +66,31 @@
     }
 
     // --- Сторона CleverVet ---
-    if (location.hostname.includes('clevervet.tech')) {
+    if (location.origin === 'https://app.clevervet.tech' || location.origin === 'https://www.app.clevervet.tech') {
 
-        function findTokenInObj(obj) {
+        const jwt = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+        function findSessionInObj(obj) {
             if (!obj || typeof obj !== 'object') return null;
             if (obj.authnResult && typeof obj.authnResult === 'object') {
-                if (obj.authnResult.access_token) return obj.authnResult.access_token;
+                const token = obj.authzData || obj.authnResult.access_token;
+                const idToken = obj.authnResult.id_token;
+                if (typeof token === 'string' && jwt.test(token)) {
+                    if (typeof idToken === 'string' && idToken.length <= 8192 && jwt.test(idToken)) {
+                        return { token, idToken };
+                    }
+                    return { token };
+                }
             }
             for (let key in obj) {
                 if (typeof obj[key] === 'object') {
-                    const res = findTokenInObj(obj[key]);
+                    const res = findSessionInObj(obj[key]);
                     if (res) return res;
                 }
             }
             return null;
         }
 
-        function extractTokenFromStorage() {
+        function extractSessionFromStorage() {
             const storages = [sessionStorage, localStorage];
             for (const storage of storages) {
                 for (let i = 0; i < storage.length; i++) {
@@ -93,15 +101,13 @@
                     if (val.includes('authnResult') || val.includes('access_token')) {
                         try {
                             const parsed = JSON.parse(val);
-                            const token = findTokenInObj(parsed);
-                            if (token && token.startsWith('eyJ') && token.length > 50) {
-                                return token;
-                            }
+                            const session = findSessionInObj(parsed);
+                            if (session) return session;
                         } catch (e) {}
                     }
                     
                     if (key.toLowerCase().includes('authzdata') && val.startsWith('eyJ') && val.length > 50) {
-                        return val;
+                        return { token: val };
                     }
                 }
             }
@@ -109,11 +115,11 @@
         }
 
         async function saveToken() {
-            const token = extractTokenFromStorage();
-            if (token) {
+            const session = extractSessionFromStorage();
+            if (session) {
                 await Promise.resolve(GM_setValue(BRIDGE_KEY, { 
                     version: 1, 
-                    token: token, 
+                    ...session,
                     capturedAt: Date.now(), 
                     expiresAt: Date.now() + STAY_TRANSFER_MAX_AGE_MS 
                 }));

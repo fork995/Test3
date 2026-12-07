@@ -15,22 +15,45 @@ export function clearAuthImportParameter() {
   );
 }
 
-/** Reads only the non-secret exp claim. The token itself is never retained here. */
-export function jwtExpiresAt(token: string): number | null {
+function jwtClaims(token: string): { sub?: unknown; iss?: unknown; exp?: unknown } | null {
   try {
     const parts = token.split(".");
     if (parts.length !== 3 || !parts[1]) return null;
     const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
     const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
-    const payload = JSON.parse(atob(padded)) as { exp?: unknown };
-    return typeof payload.exp === "number" &&
-      Number.isFinite(payload.exp) &&
-      payload.exp > 0
-      ? Math.trunc(payload.exp * 1000)
-      : null;
+    return JSON.parse(atob(padded));
   } catch {
     return null;
   }
+}
+
+export function jwtExpiresAt(token: string): number | null {
+  const exp = jwtClaims(token)?.exp;
+  return typeof exp === "number" && Number.isFinite(exp) && exp > 0
+    ? Math.trunc(exp * 1000)
+    : null;
+}
+
+/** The backend independently verifies signatures, claims, and permissions. */
+export function currentPhotoIdToken(accessToken: string, value: unknown, now = Date.now()) {
+  if (typeof value !== "string" || value.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value))
+    return undefined;
+  const access = jwtClaims(accessToken);
+  const identity = jwtClaims(value);
+  if (typeof access?.sub !== "string" || !access.sub || access.sub !== identity?.sub ||
+    access.iss !== "https://dev-l4aq9wjx.eu.auth0.com/" || access.iss !== identity.iss ||
+    (jwtExpiresAt(value) ?? 0) <= now + 65_000)
+    return undefined;
+  return value;
+}
+
+export function readAuthInput(text: string): { token: string; idToken?: string } {
+  try {
+    const data = JSON.parse(text);
+    if (typeof data?.accessToken === "string")
+      return { token: data.accessToken, idToken: typeof data.idToken === "string" ? data.idToken : undefined };
+  } catch { /* The existing input also accepts a single access token. */ }
+  return { token: text };
 }
 
 export function tokenExpiryWarning(expiresAt: number | null, now = Date.now()) {
