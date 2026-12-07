@@ -7,7 +7,9 @@ const api = "https://backend.clevervet.tech/api";
 const bucket = "clevervet-patient-photos";
 export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export type Level = "DEBUG" | "INFO" | "WARN" | "ERROR" | "SUCCESS";
-export class UploadError extends Error { constructor(readonly code: string, readonly status = 400) { super(code); } }
+export class UploadError extends Error {
+  constructor(readonly code: string, readonly status = 400, options?: ErrorOptions) { super(code, options); }
+}
 export function patientIdFromUrl(input: string): string | undefined {
   try { const url = new URL(input);
     if (url.protocol !== "https:" || !["app.clevervet.tech", "www.app.clevervet.tech"].includes(url.hostname) ||
@@ -111,7 +113,7 @@ export function createUploadPorts(fixedLocation?: PatientLocation): UploadPorts 
     } catch (error) { const value = error as { name?: string; $metadata?: { httpStatusCode?: number } };
       const signature = ["SignatureDoesNotMatch", "InvalidAccessKeyId", "InvalidToken"].includes(value.name ?? "");
       throw new UploadError(signature ? "S3_SIGNATURE_INVALID" : value.$metadata?.httpStatusCode ?
-        `S3_PUT_HTTP_${value.$metadata.httpStatusCode}` : "S3_PUT_NETWORK", 502);
+        `S3_PUT_HTTP_${value.$metadata.httpStatusCode}` : "S3_PUT_NETWORK", 502, { cause: error });
     } finally { client.destroy(); }
   },
   async headObject(credentials, key) {
@@ -122,7 +124,7 @@ export function createUploadPorts(fixedLocation?: PatientLocation): UploadPorts 
     } catch (error) { const value = error as { name?: string; $metadata?: { httpStatusCode?: number } };
       const signature = ["SignatureDoesNotMatch", "InvalidAccessKeyId", "InvalidToken"].includes(value.name ?? "");
       throw new UploadError(signature ? "S3_SIGNATURE_INVALID" : value.$metadata?.httpStatusCode ?
-        `S3_HEAD_HTTP_${value.$metadata.httpStatusCode}` : "S3_HEAD_NETWORK", 502);
+        `S3_HEAD_HTTP_${value.$metadata.httpStatusCode}` : "S3_HEAD_NETWORK", 502, { cause: error });
     } finally { client.destroy(); }
   },
   };
@@ -164,7 +166,9 @@ export class AdminPhotoUpload {
           if (check.status !== 200 || check.size !== jpeg.length) throw Error("HEAD_MISMATCH");
           uploaded = true;
           this.emit("DEBUG", `S3 HEAD после неопределённого PUT: HTTP ${check.status}, ${check.ms} ms`);
-        } catch { throw new UploadError("S3_PUT_RESULT_UNCERTAIN", 502); }
+        } catch (checkError) {
+          throw new UploadError("S3_PUT_RESULT_UNCERTAIN", 502, { cause: new AggregateError([error, checkError]) });
+        }
       }
       const head = await this.ports.headObject(authority.credentials, key);
       this.emit("DEBUG", `S3 HEAD: HTTP ${head.status}, ${head.ms} ms`);

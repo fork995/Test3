@@ -82,6 +82,15 @@ function token(value: unknown): value is string {
   return typeof value === "string" && value.length <= 8192 && tokenPattern.test(value);
 }
 
+function storageFailureCodes(error: unknown, depth = 0): string[] {
+  if (!(error instanceof Error) || depth === 4) return [];
+  const code = (error as Error & { code?: unknown }).code;
+  const label = typeof code === "string" && /^[A-Z0-9_]{1,48}$/.test(code) ? code
+    : ["AbortError", "AggregateError", "TimeoutError", "TypeError", "RangeError"].includes(error.name) ? error.name : "";
+  const causes = error instanceof AggregateError ? error.errors : [error.cause];
+  return [...(label ? [label] : []), ...causes.flatMap(cause => storageFailureCodes(cause, depth + 1))];
+}
+
 type Outcome = { status: number; body: object };
 interface Options {
   grants: Grant[];
@@ -173,6 +182,10 @@ export function createPublicServer({ grants, verify = verifyPhotoIdentity, ports
         const result = await upload.upload(id, jpeg, true);
         outcome = { status: 200, body: { confirmed: result.confirmed, photo: result.photo } };
       } catch (error) {
+        if (error instanceof UploadError && error.code.startsWith("S3_")) {
+          const codes = storageFailureCodes(error);
+          console.warn("Photo storage failure", codes.join(","));
+        }
         outcome = error instanceof UploadError
           ? { status: error.status, body: { error: error.code } }
           : { status: 502, body: { error: "UPLOAD_FAILED" } };
