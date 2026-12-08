@@ -6,22 +6,24 @@ import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { generateKeyPair, SignJWT } from "jose";
 import sharp from "sharp";
-import { UploadError, type UploadPorts } from "./adminPhoto.js";
+import { createScopedUploadPorts, type UploadPorts } from "./adminPhoto.js";
 import { audience, issuer, originalClientId } from "./oidcSession.js";
-import { createPublicServer, parseGrants, verifyPhotoIdentity } from "./publicServer.js";
+import { createPublicServer, parsePhotoPolicy, verifyPhotoIdentity } from "./publicServer.js";
 
-const grant = { subject: "synthetic|vet", patientId: randomUUID(), branchId: randomUUID(), departmentId: randomUUID() };
+const location = { branchId: randomUUID(), departmentId: randomUUID() };
+const rule = { subject: "synthetic|vet", ...location };
+const patientId = randomUUID();
 const activeCard: { id: string; status: string } = { id: randomUUID(), status: "ACTIVE" };
 const origin = "https://fork995.github.io";
 const trusted = await generateKeyPair("RS256");
 const other = await generateKeyPair("RS256");
 const jpeg = await sharp({ create: { width: 4, height: 4, channels: 3, background: "blue" } }).jpeg().toBuffer();
 const headers = {
-  origin, "content-type": "image/jpeg", "x-patient-id": grant.patientId, "x-request-id": randomUUID(),
+  origin, "content-type": "image/jpeg", "x-patient-id": patientId, "x-request-id": randomUUID(),
   "x-clevervet-id-token": await jwt(originalClientId), authorization: `Bearer ${await jwt(audience)}`,
 };
 
-async function jwt(aud: string, { subject = grant.subject, expires = "10m", key = trusted.privateKey,
+async function jwt(aud: string, { subject = rule.subject, expires = "10m", key = trusted.privateKey,
   iss = issuer } = {}) {
   return new SignJWT({ "https://storage.yandexcloud.net/credentials": {
     accessKeyId: "synthetic-access", secretAccessKey: "synthetic-secret",
@@ -32,36 +34,54 @@ async function jwt(aud: string, { subject = grant.subject, expires = "10m", key 
 async function setup(t: TestContext, { enabled = true, etag = '"version"' as string | null, putStatus = 200,
   getDenied = false, changeBeforePut = false, ambiguousPut = false, applied = undefined as boolean | undefined,
   card = activeCard as typeof activeCard | null, cardBeforePut = undefined as typeof activeCard | null | undefined,
-  patientDepartmentId = grant.departmentId } = {}) {
+  policy = [rule], upstreamPatientId = patientId, patientLocation = location, locationBeforePut = undefined as typeof location | undefined,
+  patientIdBeforePut = undefined as string | undefined, listStatus = 200, invalidList = false } = {}) {
   const calls: string[] = [];
+  const locationsQueried: string[] = [];
   let photo: string | undefined;
   let size: number | undefined;
   let unrelated = "before";
   let currentCard = card;
-  let upstreamDepartmentId: string | undefined;
-  const ports: UploadPorts = {
-    async getPatient(token, id) {
+  let currentLocation = patientLocation;
+  let detailId: string = upstreamPatientId;
+  const departmentPath = (scope: typeof location) => `/api/branches/${scope.branchId}/departments/${scope.departmentId}/patients`;
+  const cleverVet: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, "https://backend.clevervet.tech");
+    const requestHeaders = new Headers(init?.headers);
+    assert.equal(requestHeaders.get("authorization"), headers.authorization);
+    assert.equal(init?.cache, "no-store");
+    assert.equal(init?.redirect, "error");
+    if (url.pathname.endsWith("/patients")) {
+      calls.push("LIST");
+      locationsQueried.push(url.pathname);
+      if (listStatus !== 200) return new Response(null, { status: listStatus });
+      if (invalidList) return Response.json({ patients: [] });
+      return Response.json(url.pathname === departmentPath(currentLocation) ? [{ id: upstreamPatientId }] : []);
+    }
+    assert.equal(url.pathname, `${departmentPath(patientLocation)}/${upstreamPatientId}`);
+    if (init?.method !== "PUT") {
       calls.push("GET");
-      assert.equal(id, grant.patientId);
-      assert.equal(token, headers.authorization.slice(7));
-      if (getDenied || upstreamDepartmentId !== patientDepartmentId)
-        throw new UploadError("PATIENT_DENIED", 403);
-      return { patient: { id, photo, unrelated, card: currentCard },
-        etag: etag ?? undefined, status: 200, ms: 1 };
-    },
-    async putPatient(token, _id, patient, version) {
-      calls.push("PUT");
-      assert.equal(token, headers.authorization.slice(7));
-      assert.equal(version, etag?.startsWith('"') ? etag : undefined);
-      assert.deepEqual(patient, { id: grant.patientId, photo: patient.photo, card: currentCard,
-        unrelated: changeBeforePut ? "fresh" : "before" });
-      if (applied ?? putStatus === 200) photo = patient.photo as string;
-      if (ambiguousPut) throw Error("Response lost");
-      return { status: putStatus, ms: 1 };
-    },
+      if (getDenied) return new Response(null, { status: 403 });
+      return Response.json({ id: detailId, photo, unrelated, card: currentCard }, {
+        headers: etag === null ? {} : { etag },
+      });
+    }
+    calls.push("PUT");
+    assert.equal(requestHeaders.get("if-match"), etag?.startsWith('"') ? etag : null);
+    assert.equal(typeof init.body, "string");
+    const patient = JSON.parse(init.body as string);
+    assert.deepEqual(patient, { id: upstreamPatientId, photo: patient.photo, card: currentCard,
+      unrelated: changeBeforePut ? "fresh" : "before" });
+    if (applied ?? putStatus === 200) photo = patient.photo;
+    if (ambiguousPut) throw Error("Response lost");
+    return new Response(null, { status: putStatus });
+  };
+  const storage: Pick<UploadPorts, "putObject" | "headObject"> = {
     async putObject(credentials, _key, bytes) {
       calls.push("S3 PUT");
       assert.equal(credentials.accessKeyId, "synthetic-access");
+      assert.equal(credentials.secretAccessKey, "synthetic-secret");
       assert.equal((await sharp(bytes).metadata()).format, "jpeg");
       size = bytes.length;
       return { status: 200, ms: 1 };
@@ -70,15 +90,13 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
       calls.push("S3 HEAD");
       if (changeBeforePut) unrelated = "fresh";
       if (cardBeforePut !== undefined) currentCard = cardBeforePut;
+      if (locationBeforePut !== undefined) currentLocation = locationBeforePut;
+      if (patientIdBeforePut !== undefined) detailId = patientIdBeforePut;
       return { status: 200, ms: 1, size };
     },
   };
-  const server = createPublicServer({ grants: enabled ? [grant] : [], ports: location => {
-    assert.equal(location.branchId, grant.branchId);
-    assert.equal(location.departmentId, grant.departmentId);
-    upstreamDepartmentId = location.departmentId;
-    return ports;
-  },
+  const server = createPublicServer({ policy: enabled ? policy : [],
+    ports: locations => ({ ...createScopedUploadPorts(locations, cleverVet), ...storage }),
     verify: (access, id) => verifyPhotoIdentity(access, id, async () => trusted.publicKey) });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -87,10 +105,10 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
   const path = base + "/api/test/photo";
   const post = (values: HeadersInit = headers, bytes: Uint8Array = jpeg) => fetch(path,
     { method: "POST", headers: values, body: Buffer.from(bytes) });
-  return { base, path, post, calls };
+  return { base, path, post, calls, locationsQueried, departmentPath };
 }
 
-test("health exposes only availability and writes are disabled without grants", async t => {
+test("health exposes only availability and writes are disabled without a policy", async t => {
   const { base, post } = await setup(t, { enabled: false });
   assert.deepEqual(await (await fetch(base + "/api/health")).json(), { status: "ok" });
   assert.equal((await post()).status, 404);
@@ -116,14 +134,18 @@ test("preflight permits only Pages, POST and the upload headers", async t => {
 test("rejects absent, expired, wrong audience, issuer, signature and mismatched subject JWTs", async t => {
   const { post, calls } = await setup(t);
   assert.equal((await post({ ...headers, authorization: "" })).status, 401);
-  for (const token of [await jwt(audience, { expires: "-2m" }), await jwt("wrong"),
-    await jwt(audience, { key: other.privateKey }), await jwt(audience, { iss: "https://other.invalid/" }),
-    await jwt(audience, { subject: "synthetic|different" })]) {
-    const response = await post({ ...headers, authorization: `Bearer ${token}` });
-    assert.equal(response.status, 401);
-    assert.deepEqual(await response.json(), { error: "AUTH_INVALID" });
+  assert.equal((await post({ ...headers, "x-clevervet-id-token": "" })).status, 401);
+  for (const aud of [audience, originalClientId]) {
+    for (const token of [await jwt(aud, { expires: "-2m" }), await jwt("wrong"),
+      await jwt(aud, { key: other.privateKey }), await jwt(aud, { iss: "https://other.invalid/" }),
+      await jwt(aud, { subject: "synthetic|different" })]) {
+      const response = await post({ ...headers, ...(aud === audience
+        ? { authorization: `Bearer ${token}` } : { "x-clevervet-id-token": token }) });
+      assert.equal(response.status, 401);
+      assert.deepEqual(await response.json(), { error: "AUTH_INVALID" });
+    }
   }
-  assert.equal((await post({ ...headers, "x-patient-id": randomUUID() })).status, 403);
+  assert.equal((await post({ ...headers, "x-patient-id": "../invalid" })).status, 403);
   assert.deepEqual(calls, []);
 });
 
@@ -143,15 +165,20 @@ test("rejects a malformed JPEG and oversized body before any upstream operation"
 test("checks access before S3", async t => {
   const denied = await setup(t, { getDenied: true });
   assert.equal((await denied.post()).status, 403);
-  assert.deepEqual(denied.calls, ["GET"]);
+  assert.deepEqual(denied.calls, ["LIST", "GET"]);
 });
 
-test("does not grant a newly admitted patient based on an existing department grant", async t => {
-  const { post, calls } = await setup(t);
-  const response = await post({ ...headers, "x-patient-id": randomUUID() });
-  assert.equal(response.status, 403);
-  assert.deepEqual(await response.json(), { error: "PATIENT_DENIED" });
-  assert.deepEqual(calls, []);
+test("accepts a newly admitted patient in an employee's second approved department", async t => {
+  const otherRule = { ...rule, departmentId: randomUUID() };
+  const upstreamPatientId = randomUUID();
+  const { post, calls, locationsQueried, departmentPath } = await setup(t, {
+    policy: [rule, otherRule], patientLocation: otherRule, upstreamPatientId,
+  });
+  const response = await post({ ...headers, "x-patient-id": upstreamPatientId.toUpperCase() });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).confirmed, true);
+  assert.deepEqual(calls, ["LIST", "LIST", "GET", "S3 PUT", "S3 HEAD", "LIST", "GET", "PUT", "GET"]);
+  assert.deepEqual(locationsQueried, [departmentPath(rule), departmentPath(otherRule), departmentPath(otherRule)]);
 });
 
 test("a valid token pair and a readable active card do not grant writes to another employee", async t => {
@@ -164,12 +191,30 @@ test("a valid token pair and a readable active card do not grant writes to anoth
   assert.deepEqual(calls, []);
 });
 
-test("a patient moved to another department is denied on the original scoped GET", async t => {
-  const { post, calls } = await setup(t, { patientDepartmentId: randomUUID() });
-  const response = await post();
-  assert.equal(response.status, 403);
-  assert.deepEqual(await response.json(), { error: "PATIENT_DENIED" });
-  assert.deepEqual(calls, ["GET"]);
+test("denies a patient in another branch, department or an approved scope of a different employee", async t => {
+  const otherRule = { ...rule, subject: "synthetic|other-vet", departmentId: randomUUID() };
+  for (const patientLocation of [{ ...location, branchId: randomUUID() }, otherRule]) {
+    const { post, calls, locationsQueried, departmentPath } = await setup(t, { patientLocation, policy: [rule, otherRule] });
+    const response = await post();
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { error: "PATIENT_DENIED" });
+    assert.deepEqual(calls, ["LIST"]);
+    assert.deepEqual(locationsQueried, [departmentPath(rule)]);
+  }
+});
+
+test("membership must be confirmed by an available department list", async t => {
+  for (const [options, status, error] of [
+    [{ listStatus: 403 }, 403, "PATIENT_DENIED"],
+    [{ listStatus: 503 }, 502, "PATIENT_LIST_HTTP_503"],
+    [{ invalidList: true }, 502, "PATIENT_LIST_FORMAT_UNEXPECTED"],
+  ] as const) {
+    const { post, calls } = await setup(t, options);
+    const response = await post();
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { error });
+    assert.deepEqual(calls, ["LIST"]);
+  }
 });
 
 test("requires a confirmed active medical card before uploading any bytes to S3", async t => {
@@ -179,7 +224,7 @@ test("requires a confirmed active medical card before uploading any bytes to S3"
     const response = await post();
     assert.equal(response.status, 403);
     assert.deepEqual(await response.json(), { error: "PATIENT_CARD_NOT_ACTIVE" });
-    assert.deepEqual(calls, ["GET"]);
+    assert.deepEqual(calls, ["LIST", "GET"]);
   }
 });
 
@@ -192,8 +237,23 @@ test("does not send PUT after discharge or a change of active medical card durin
     const response = await post();
     assert.equal(response.status, status);
     assert.deepEqual(await response.json(), { error });
-    assert.deepEqual(calls, ["GET", "S3 PUT", "S3 HEAD", "GET"]);
+    assert.deepEqual(calls, ["LIST", "GET", "S3 PUT", "S3 HEAD", "LIST", "GET"]);
   }
+});
+
+test("does not send PUT after transfer or if the recheck returns a different patient UUID", async t => {
+  const otherRule = { ...rule, departmentId: randomUUID() };
+  const moved = await setup(t, { policy: [rule, otherRule], locationBeforePut: otherRule });
+  const movedResponse = await moved.post();
+  assert.equal(movedResponse.status, 403);
+  assert.deepEqual(await movedResponse.json(), { error: "PATIENT_DENIED" });
+  assert.deepEqual(moved.calls, ["LIST", "GET", "S3 PUT", "S3 HEAD", "LIST"]);
+
+  const mismatched = await setup(t, { patientIdBeforePut: randomUUID() });
+  const mismatchedResponse = await mismatched.post();
+  assert.equal(mismatchedResponse.status, 502);
+  assert.deepEqual(await mismatchedResponse.json(), { error: "PATIENT_FORMAT_UNEXPECTED" });
+  assert.deepEqual(mismatched.calls, ["LIST", "GET", "S3 PUT", "S3 HEAD", "LIST", "GET"]);
 });
 
 test("uses a fresh card after S3 HEAD and permits missing or weak ETag", async t => {
@@ -202,7 +262,7 @@ test("uses a fresh card after S3 HEAD and permits missing or weak ETag", async t
     const response = await post();
     assert.equal(response.status, 200);
     assert.equal((await response.json() as { confirmed: boolean }).confirmed, true);
-    assert.deepEqual(calls, ["GET", "S3 PUT", "S3 HEAD", "GET", "PUT", "GET"]);
+    assert.deepEqual(calls, ["LIST", "GET", "S3 PUT", "S3 HEAD", "LIST", "GET", "PUT", "GET"]);
   }
 });
 
@@ -216,16 +276,23 @@ test("resolves ambiguous PUT with GET and never repeats PUT for the same request
     const repeated = await post();
     assert.equal(repeated.status, response.status);
     assert.deepEqual(await repeated.json(), result);
-    assert.deepEqual(calls, ["GET", "S3 PUT", "S3 HEAD", "GET", "PUT", "GET"]);
+    assert.deepEqual(calls, ["LIST", "GET", "S3 PUT", "S3 HEAD", "LIST", "GET", "PUT", "GET"]);
   }
 });
 
 test("returns upstream write denial and conflict as failures", async t => {
-  const denied = await setup(t, { putStatus: 403 });
-  const conflict = await setup(t, { putStatus: 412 });
-  assert.equal((await denied.post()).status, 403);
-  assert.equal((await conflict.post()).status, 409);
-  assert.deepEqual(conflict.calls, ["GET", "S3 PUT", "S3 HEAD", "GET", "PUT"]);
+  for (const [putStatus, status, error] of [
+    [401, 403, "PATIENT_DENIED"], [403, 403, "PATIENT_DENIED"], [404, 403, "PATIENT_DENIED"],
+    [409, 409, "PATIENT_CHANGED"], [412, 409, "PATIENT_CHANGED"],
+  ] as const) {
+    const { post, calls } = await setup(t, { putStatus });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await post();
+      assert.equal(response.status, status);
+      assert.deepEqual(await response.json(), { error });
+    }
+    assert.deepEqual(calls, ["LIST", "GET", "S3 PUT", "S3 HEAD", "LIST", "GET", "PUT"]);
+  }
 });
 
 test("confirms photo, deduplicates the upload and limits repeated requests", async t => {
@@ -237,11 +304,16 @@ test("confirms photo, deduplicates the upload and limits repeated requests", asy
   assert.match(body.photo, /^https:\/\/storage\.yandexcloud\.net\/clevervet-patient-photos\//);
   for (let attempt = 0; attempt < 5; attempt++) assert.deepEqual(await (await post()).json(), body);
   assert.equal((await post()).status, 429);
-  assert.deepEqual(calls, ["GET", "S3 PUT", "S3 HEAD", "GET", "PUT", "GET"]);
+  assert.deepEqual(calls, ["LIST", "GET", "S3 PUT", "S3 HEAD", "LIST", "GET", "PUT", "GET"]);
 });
 
-test("photo grants require one explicit subject and patient mapping with valid IDs", () => {
-  assert.deepEqual(parseGrants(JSON.stringify([grant])), [grant]);
-  assert.throws(() => parseGrants(JSON.stringify([grant, grant])));
-  assert.throws(() => parseGrants(JSON.stringify([{ ...grant, departmentId: "https://other.invalid" }])));
+test("policy accepts only unique employee and department pairs with valid IDs", () => {
+  const otherRule = { ...rule, departmentId: randomUUID() };
+  const sharedScope = { ...rule, subject: "synthetic|other-vet" };
+  assert.deepEqual(parsePhotoPolicy(JSON.stringify([rule, otherRule, sharedScope])), [rule, otherRule, sharedScope]);
+  assert.deepEqual(parsePhotoPolicy(JSON.stringify([{ ...rule, branchId: rule.branchId.toUpperCase() }])), [rule]);
+  for (const invalid of [[], [rule, rule], [rule, { ...rule, departmentId: rule.departmentId.toUpperCase() }],
+    [{ ...rule, patientId }], [{ ...rule, departmentId: "https://other.invalid" }], [{ ...rule, subject: "*" }], [null]]) {
+    assert.throws(() => parsePhotoPolicy(JSON.stringify(invalid)));
+  }
 });

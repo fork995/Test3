@@ -39,7 +39,7 @@ export function jpegDimensions(bytes: Uint8Array) {
 }
 type Patient = Record<string, unknown> & { id: string; photo?: unknown };
 export interface UploadPorts {
-  getPatient(token: string, id: string): Promise<{ patient: Patient; etag?: string; status: number; ms: number }>;
+  getPatient(token: string, id: string, recheckLocation?: boolean): Promise<{ patient: Patient; etag?: string; status: number; ms: number }>;
   putPatient(token: string, id: string, patient: Patient, etag?: string): Promise<{ status: number; ms: number }>;
   putObject(credentials: { accessKeyId: string; secretAccessKey: string; sessionToken?: string }, key: string, jpeg: Uint8Array): Promise<{ status: number; ms: number }>;
   headObject(credentials: { accessKeyId: string; secretAccessKey: string; sessionToken?: string }, key: string): Promise<{ status: number; ms: number; size?: number }>;
@@ -74,21 +74,66 @@ async function location(token: string, id: string) {
   }
   throw new UploadError("PATIENT_NOT_ACCESSIBLE", 404);
 }
+type LocatePatient = (token: string, id: string, recheckLocation?: boolean) => Promise<{ branch: string; department: string }>;
+
+async function listedInDepartment(fetchImpl: typeof fetch, token: string, id: string,
+  { branchId, departmentId }: PatientLocation, signal: AbortSignal) {
+  let response: Response;
+  try {
+    response = await fetchImpl(`${api}/branches/${branchId}/departments/${departmentId}/patients`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }, cache: "no-store", redirect: "error", signal,
+    });
+  } catch { throw new UploadError("PATIENT_LIST_NETWORK", 502); }
+  if (response.status !== 200) {
+    await response.body?.cancel().catch(() => {});
+    if ([401, 403, 404].includes(response.status)) return false;
+    throw new UploadError(`PATIENT_LIST_HTTP_${response.status}`, 502);
+  }
+  const patients: unknown = await response.json().catch(() => undefined);
+  if (!Array.isArray(patients)) throw new UploadError("PATIENT_LIST_FORMAT_UNEXPECTED", 502);
+  return patients.some(patient => typeof patient?.id === "string" && patient.id.toLowerCase() === id);
+}
+
+// Each upload resolves its location once. Recheck membership in that same department before PUT.
+export function createScopedUploadPorts(locations: readonly PatientLocation[], fetchImpl: typeof fetch = fetch): UploadPorts {
+  let resolved: PatientLocation | undefined;
+  const locate: LocatePatient = async (token, id, recheckLocation) => {
+    if (!resolved) {
+      const signal = AbortSignal.timeout(10_000);
+      for (const candidate of locations) {
+        if (await listedInDepartment(fetchImpl, token, id, candidate, signal)) {
+          resolved = candidate;
+          break;
+        }
+      }
+    } else if (recheckLocation && !await listedInDepartment(fetchImpl, token, id, resolved, AbortSignal.timeout(10_000))) {
+      throw new UploadError("PATIENT_DENIED", 403);
+    }
+    if (!resolved) throw new UploadError("PATIENT_DENIED", 403);
+    return { branch: resolved.branchId, department: resolved.departmentId };
+  };
+  return uploadPorts(locate, true, fetchImpl);
+}
+
 export function createUploadPorts(fixedLocation?: PatientLocation): UploadPorts {
   const locate = fixedLocation
     ? async () => ({ branch: fixedLocation.branchId, department: fixedLocation.departmentId })
     : location;
+  return uploadPorts(locate, fixedLocation !== undefined, fetch);
+}
+
+function uploadPorts(locate: LocatePatient, scoped: boolean, fetchImpl: typeof fetch): UploadPorts {
   return {
-  async getPatient(token, id) {
-    const { branch, department } = await locate(token, id);
+  async getPatient(token, id, recheckLocation) {
+    const { branch, department } = await locate(token, id, recheckLocation);
     const start = performance.now();
     let response: Response;
-    try { response = await fetch(`${api}/branches/${branch}/departments/${department}/patients/${id}`, {
+    try { response = await fetchImpl(`${api}/branches/${branch}/departments/${department}/patients/${id}`, {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) }); }
     catch { throw new UploadError("PATIENT_GET_NETWORK", 502); }
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => {});
-      if (fixedLocation && [401, 403, 404].includes(response.status)) throw new UploadError("PATIENT_DENIED", 403);
+      if (scoped && [401, 403, 404].includes(response.status)) throw new UploadError("PATIENT_DENIED", 403);
       throw new UploadError(`PATIENT_GET_HTTP_${response.status}`, 502);
     }
     const patient: unknown = await response.json();
@@ -99,7 +144,7 @@ export function createUploadPorts(fixedLocation?: PatientLocation): UploadPorts 
   async putPatient(token, id, patient, etag) {
     const { branch, department } = await locate(token, id);
     const start = performance.now();
-    const response = await fetch(`${api}/branches/${branch}/departments/${department}/patients/${id}`, {
+    const response = await fetchImpl(`${api}/branches/${branch}/departments/${department}/patients/${id}`, {
       method: "PUT", headers: { Authorization: `Bearer ${token}`, Accept: "application/json", "Content-Type": "application/json",
         ...(etag ? { "If-Match": etag } : {}) }, body: JSON.stringify(patient), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) });
     await response.body?.cancel().catch(() => {});
@@ -175,7 +220,7 @@ export class AdminPhotoUpload {
       const head = await this.ports.headObject(authority.credentials, key);
       this.emit("DEBUG", `S3 HEAD: HTTP ${head.status}, ${head.ms} ms`);
       if (head.status !== 200 || head.size !== jpeg.length) throw new UploadError("S3_HEAD_MISMATCH", 502);
-      const current = await this.ports.getPatient(authority.accessToken, id);
+      const current = await this.ports.getPatient(authority.accessToken, id, true);
       this.checkCard?.(current.patient, before.patient);
       this.emit("DEBUG", `Patient recheck: HTTP ${current.status}, ${current.ms} ms`);
       if (before.patient.photo !== current.patient.photo)

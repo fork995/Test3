@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { pathToFileURL } from "node:url";
 import { createRemoteJWKSet, type JWTVerifyGetKey } from "jose";
 import sharp from "sharp";
-import { createUploadPorts, AdminPhotoUpload, UploadError, uuid, type UploadPorts } from "./adminPhoto.js";
+import { createScopedUploadPorts, AdminPhotoUpload, UploadError, uuid, type UploadPorts } from "./adminPhoto.js";
 import { storageCredentials, verifyToken } from "./auth.js";
 import { audience, issuer, jwksUrl, originalClientId } from "./oidcSession.js";
 import type { PatientLocation } from "./patientApi.js";
@@ -29,25 +29,25 @@ export async function verifyPhotoIdentity(accessToken: string, idToken: string, 
   return { subject: access.sub!, expiresAt, storage: id };
 }
 
-interface Grant extends PatientLocation {
+interface PhotoAccessRule extends PatientLocation {
   subject: string;
-  patientId: string;
 }
 
-export function parseGrants(data: string): Grant[] {
+export function parsePhotoPolicy(data: string): PhotoAccessRule[] {
   const value: unknown = JSON.parse(data);
-  if (!Array.isArray(value) || !value.length || value.length > 2000) throw Error("Invalid photo grants");
+  if (!Array.isArray(value) || !value.length || value.length > 2000) throw Error("Invalid photo policy");
   const seen = new Set<string>();
-  return value.map((row: Grant) => {
-    if (!row || typeof row.subject !== "string" || !/^[A-Za-z0-9|@._:-]{1,256}$/.test(row.subject) ||
-      ![row.patientId, row.branchId, row.departmentId].every(id => typeof id === "string" && uuid.test(id)))
-      throw Error("Invalid photo grant");
-    const grant = { subject: row.subject, patientId: row.patientId.toLowerCase(),
+  return value.map((row: PhotoAccessRule) => {
+    if (!row || typeof row !== "object" || Object.keys(row).length !== 3 ||
+      typeof row.subject !== "string" || !/^[A-Za-z0-9|@._:-]{1,256}$/.test(row.subject) ||
+      ![row.branchId, row.departmentId].every(id => typeof id === "string" && uuid.test(id)))
+      throw Error("Invalid photo access rule");
+    const rule = { subject: row.subject,
       branchId: row.branchId.toLowerCase(), departmentId: row.departmentId.toLowerCase() };
-    const key = JSON.stringify([grant.subject, grant.patientId]);
-    if (seen.has(key)) throw Error("Duplicate photo grant");
+    const key = JSON.stringify([rule.subject, rule.branchId, rule.departmentId]);
+    if (seen.has(key)) throw Error("Duplicate photo access rule");
     seen.add(key);
-    return grant;
+    return rule;
   });
 }
 
@@ -106,13 +106,19 @@ function storageFailureCodes(error: unknown, depth = 0): string[] {
 
 type Outcome = { status: number; body: object };
 interface Options {
-  grants: Grant[];
+  policy: readonly PhotoAccessRule[];
   verify?: typeof verifyPhotoIdentity;
-  ports?: (location: PatientLocation) => UploadPorts;
+  ports?: (locations: readonly PatientLocation[]) => UploadPorts;
 }
 
-export function createPublicServer({ grants, verify = verifyPhotoIdentity, ports = createUploadPorts }: Options) {
-  const rules = new Map(grants.map(grant => [JSON.stringify([grant.subject, grant.patientId]), grant]));
+export function createPublicServer({ policy, verify = verifyPhotoIdentity, ports = createScopedUploadPorts }: Options) {
+  const scopesBySubject = new Map<string, PatientLocation[]>();
+  for (const { subject, branchId, departmentId } of policy) {
+    const scope = { branchId, departmentId };
+    const locations = scopesBySubject.get(subject);
+    if (locations) locations.push(scope);
+    else scopesBySubject.set(subject, [scope]);
+  }
   const rates = new Map<string, number>();
   const results = new Map<string, { bytes: string; at: number; outcome: Outcome }>();
   const patientsInFlight = new Set<string>();
@@ -122,7 +128,7 @@ export function createPublicServer({ grants, verify = verifyPhotoIdentity, ports
   const server = createServer({ headersTimeout: 10_000, requestTimeout: 20_000, connectionsCheckingInterval: 1000,
     maxHeaderSize: 24 * 1024 }, async (request, response) => {
     if (request.method === "GET" && request.url === "/api/health") return reply(response, 200, { status: "ok" });
-    if (!rules.size || request.url !== photoPath) return reply(response, 404, { error: "NOT_FOUND" });
+    if (!scopesBySubject.size || request.url !== photoPath) return reply(response, 404, { error: "NOT_FOUND" });
     response.setHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
     const incomingOrigin = request.headers.origin;
     if (incomingOrigin !== undefined && incomingOrigin !== origin) return reply(response, 403, { error: "ORIGIN_DENIED" });
@@ -158,8 +164,9 @@ export function createPublicServer({ grants, verify = verifyPhotoIdentity, ports
       catch { throw new UploadError("AUTH_INVALID", 401); }
       const { subject, storage, expiresAt } = identity;
       const patientId = request.headers["x-patient-id"];
-      const grant = typeof patientId === "string" && rules.get(JSON.stringify([subject, patientId.toLowerCase()]));
-      if (!grant) throw new UploadError("PATIENT_DENIED", 403);
+      const locations = scopesBySubject.get(subject);
+      if (!locations || typeof patientId !== "string" || !uuid.test(patientId)) throw new UploadError("PATIENT_DENIED", 403);
+      const id = patientId.toLowerCase();
       const count = (rates.get(subject) ?? 0) + 1;
       rates.set(subject, count);
       if (count > 6) {
@@ -177,7 +184,6 @@ export function createPublicServer({ grants, verify = verifyPhotoIdentity, ports
       if (jpeg.length > maxBytes) throw new UploadError("TOO_LARGE", 413);
       const expiresIn = Math.floor((expiresAt - Date.now()) / 1000);
       if (expiresIn < 65) throw new UploadError("AUTH_EXPIRING", 401);
-      const { patientId: id } = grant;
       const key = JSON.stringify([subject, id, requestId.toLowerCase()]);
       for (const [resultKey, entry] of results) if (now - entry.at >= 600_000) results.delete(resultKey);
       const bytes = digest(jpeg);
@@ -191,7 +197,10 @@ export function createPublicServer({ grants, verify = verifyPhotoIdentity, ports
       let outcome: Outcome;
       try {
         const upload = new AdminPhotoUpload({ photoAuthority: async () => ({ accessToken, credentials, expiresIn }) },
-          new Set([id]), () => {}, ports(grant), checkActiveCard);
+          new Set([id]), () => {}, ports(locations), (patient, previous) => {
+            if (expiresAt <= Date.now()) throw new UploadError("AUTH_EXPIRING", 401);
+            checkActiveCard(patient, previous);
+          });
         const result = await upload.upload(id, jpeg, true);
         outcome = { status: 200, body: { confirmed: result.confirmed, photo: result.photo } };
       } catch (error) {
@@ -221,16 +230,16 @@ export function createPublicServer({ grants, verify = verifyPhotoIdentity, ports
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PHOTO_BACKEND_PORT ?? "8787");
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid PHOTO_BACKEND_PORT");
-  const grantFile = process.env.PHOTO_GRANTS_FILE;
-  let grants: Grant[] = [];
+  let policy: PhotoAccessRule[] = [];
   if (process.env.PHOTO_UPLOADS_ENABLED === "true") {
-    if (!grantFile) throw Error("Photo grants file required");
-    try { grants = parseGrants(readFileSync(grantFile, "utf8")); }
-    catch { throw Error("Could not load photo grants"); }
+    const policyFile = process.env.PHOTO_POLICY_FILE;
+    if (!policyFile) throw Error("Photo policy file required");
+    try { policy = parsePhotoPolicy(readFileSync(policyFile, "utf8")); }
+    catch { throw Error("Could not load photo policy"); }
   }
   sharp.cache(false);
   sharp.concurrency(1);
-  const server = createPublicServer({ grants });
+  const server = createPublicServer({ policy });
   server.listen(port, "127.0.0.1");
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => server.close());
 }
