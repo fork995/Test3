@@ -15,8 +15,10 @@ import {
   authImportRequested,
   clearAuthImportParameter,
   clipboardReadMessage,
+  currentPhotoIdToken,
   jwtExpiresAt,
   readAuthInput,
+  sameCleverVetIdentity,
   tokenExpiryWarning,
 } from "./authImport";
 import {
@@ -170,6 +172,46 @@ export function App() {
     arm();
     return () => window.clearTimeout(timer);
   }, [logout, session?.expiresAt]);
+  useEffect(() => {
+    const source = session?.source;
+    if (!source || source.demo) return;
+    void source.preparePhotoSession?.();
+    let renewal: Source | undefined;
+    const receive = (event: Event) => {
+      const transfer = parseStayAuthTransfer((event as CustomEvent).detail);
+      const saved = restoreSession().session;
+      if (!transfer || !saved || renewal || !sameCleverVetIdentity(saved.accessToken, transfer.token)) return;
+      const identity = currentPhotoIdToken(transfer.token, transfer.idToken);
+      if (!identity) return;
+      if (transfer.token === saved.accessToken) {
+        void source.preparePhotoSession?.(identity);
+        return;
+      }
+      const expiry = jwtExpiresAt(transfer.token);
+      if (!expiry || expiry <= Math.max(Date.now(), saved.expiresAt ?? 0)) return;
+      const updated = createSessionApi(transfer.token, fetch, identity);
+      renewal = updated;
+      void updated.branches().then(branches => {
+        const current = sessionRef.current;
+        if (current?.source !== source || renewal !== updated) return;
+        saveSession(transfer.token, expiry);
+        renewal = undefined;
+        source.close();
+        setSession({ ...current, source: updated, branches, expiresAt: expiry, expiryWarning: tokenExpiryWarning(expiry) });
+      }).catch(() => {}).finally(() => {
+        if (renewal === updated) {
+          renewal = undefined;
+          updated.close();
+        }
+      });
+    };
+    window.addEventListener(STAY_TOKEN_EVENT, receive);
+    return () => {
+      window.removeEventListener(STAY_TOKEN_EVENT, receive);
+      renewal?.close();
+      renewal = undefined;
+    };
+  }, [session?.source]);
   return (
     <div className="app">
       {restoreState.status === "restoring" ? (
@@ -234,7 +276,15 @@ export function App() {
             source={session.source}
             branches={session.branches}
             initialTab={session.startOnPatients ? "patients" : undefined}
-            onLogout={() => { markStayLogout(); logout(); }}
+            onLogout={() => {
+              const deletion = session.source.revokePhotoSession?.();
+              markStayLogout();
+              logout();
+              void deletion?.catch(() => {
+                if (!sessionRef.current)
+                  setMessage("Локальный сеанс завершён. Сервер не подтвердил удаление сессии загрузки фото.");
+              });
+            }}
             onExpire={(message) =>
               logout(message ?? expiredSessionMessage(session.authOrigin))
             }

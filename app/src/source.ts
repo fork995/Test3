@@ -10,6 +10,8 @@ export function receivedAt(data: object): number | null {
 }
 export interface Source {
   uploadPhoto?(patientId: string, jpeg: Blob, branchId: string, departmentId: string): Promise<string>;
+  preparePhotoSession?(idToken?: string): Promise<void>;
+  revokePhotoSession?(): Promise<void>;
   prescriptions?: import("./prescriptions").PrescriptionService;
   archive?: import("./archiveApi").ArchiveApi;
   entities?: import("./entities").EntityService;

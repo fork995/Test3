@@ -35,13 +35,16 @@ export function jwtExpiresAt(token: string): number | null {
 }
 
 /** The backend independently verifies signatures, claims, and permissions. */
+export function sameCleverVetIdentity(left: string, right: string) {
+  const old = jwtClaims(left), fresh = jwtClaims(right);
+  return typeof old?.sub === "string" && !!old.sub && old.sub === fresh?.sub &&
+    old.iss === "https://dev-l4aq9wjx.eu.auth0.com/" && old.iss === fresh.iss;
+}
+
 export function currentPhotoIdToken(accessToken: string, value: unknown, now = Date.now()) {
   if (typeof value !== "string" || value.length > 8192 || !/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value))
     return undefined;
-  const access = jwtClaims(accessToken);
-  const identity = jwtClaims(value);
-  if (typeof access?.sub !== "string" || !access.sub || access.sub !== identity?.sub ||
-    access.iss !== "https://dev-l4aq9wjx.eu.auth0.com/" || access.iss !== identity.iss ||
+  if (!sameCleverVetIdentity(accessToken, value) ||
     (jwtExpiresAt(value) ?? 0) <= now + 65_000)
     return undefined;
   return value;

@@ -132,6 +132,8 @@ function compose(
   let closed = false;
   return {
     ...reader,
+    preparePhotoSession: photoUpload?.prepare,
+    revokePhotoSession: photoUpload?.revoke,
     ...(photoUpload ? { uploadPhoto: async (patientId: string, jpeg: Blob, branchId: string, departmentId: string) => {
       if (closed) throw new ApiError("Cancelled");
       const readPhoto = async () => {

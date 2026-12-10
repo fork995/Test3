@@ -10,6 +10,55 @@ const jwt = (sub = "synthetic|vet", exp = Math.floor(Date.now() / 1000) + 3600) 
 const access = jwt(), identity = jwt("synthetic|vet", Math.floor(Date.now() / 1000) + 7200);
 
 describe("public photo adapter", () => {
+  it("registers once, restores with the stored access token and deletes only on explicit logout", async () => {
+    let registered = false;
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      const auth = new Headers(init.headers);
+      expect(auth.get("authorization")).toBe(`Bearer ${access}`);
+      if (url.endsWith("/api/auth/session")) {
+        if (init.method === "POST") {
+          expect(auth.get("x-clevervet-id-token")).toBe(identity);
+          registered = true;
+        } else {
+          expect(auth.has("x-clevervet-id-token")).toBe(false);
+        }
+        if (init.method === "DELETE") {
+          registered = false;
+          return new Response(null, { status: 204 });
+        }
+        return Response.json({ active: registered }, { status: registered ? 200 : 401 });
+      }
+      expect(auth.has("x-clevervet-id-token")).toBe(false);
+      return registered ? Response.json({ confirmed: true, photo })
+        : Response.json({ error: "SESSION_REQUIRED" }, { status: 401 });
+    });
+    const first = createPublicPhotoUpload(access, identity, fetchImpl as unknown as typeof fetch);
+    await first.prepare();
+    await first.prepare();
+    expect(await first.upload(id, jpeg)).toBe(photo);
+    first.close();
+    expect(registered).toBe(true);
+    const restored = createPublicPhotoUpload(access, undefined, fetchImpl as unknown as typeof fetch);
+    await restored.prepare();
+    expect(await restored.upload(id, jpeg)).toBe(photo);
+    const removed = restored.revoke();
+    restored.close();
+    await removed;
+    expect(registered).toBe(false);
+    expect(fetchImpl.mock.calls.map(([, init]) => init.method)).toEqual(["POST", "POST", "GET", "POST", "DELETE"]);
+  });
+
+  it("falls back to the old photo API only if the session route is missing", async () => {
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/api/auth/session")) return new Response(null, { status: 404 });
+      expect(new Headers(init.headers).get("x-clevervet-id-token")).toBe(identity);
+      return Response.json({ confirmed: true, photo });
+    });
+    const adapter = createPublicPhotoUpload(access, identity, fetchImpl as unknown as typeof fetch);
+    await adapter.prepare();
+    expect(await adapter.upload(id, jpeg)).toBe(photo);
+  });
+
   it("uses the current caller pair and emits one public POST with a UUID", async () => {
     const fetchImpl = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ confirmed: true, photo }));
     const adapter = createPublicPhotoUpload(access, identity, fetchImpl as unknown as typeof fetch);
