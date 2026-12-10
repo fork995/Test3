@@ -35,10 +35,15 @@ export function jwtExpiresAt(token: string): number | null {
 }
 
 /** The backend independently verifies signatures, claims, and permissions. */
+export function cleverVetSubject(token: string) {
+  const claims = jwtClaims(token);
+  if (claims?.iss === "https://dev-l4aq9wjx.eu.auth0.com/" && typeof claims.sub === "string" && claims.sub)
+    return claims.sub;
+}
+
 export function sameCleverVetIdentity(left: string, right: string) {
-  const old = jwtClaims(left), fresh = jwtClaims(right);
-  return typeof old?.sub === "string" && !!old.sub && old.sub === fresh?.sub &&
-    old.iss === "https://dev-l4aq9wjx.eu.auth0.com/" && old.iss === fresh.iss;
+  const subject = cleverVetSubject(left);
+  return !!subject && subject === cleverVetSubject(right);
 }
 
 export function currentPhotoIdToken(accessToken: string, value: unknown, now = Date.now()) {

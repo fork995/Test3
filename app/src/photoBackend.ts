@@ -1,5 +1,5 @@
 import { patientPhotoUrl } from "./PatientPhoto";
-import { currentPhotoIdToken, jwtExpiresAt } from "./authImport";
+import { cleverVetSubject, currentPhotoIdToken, jwtExpiresAt } from "./authImport";
 import { MAX_PHOTO_BYTES } from "./patientPhotoProcessing";
 
 const publicPhotoUrl = "https://vetbackend.space/api/test/photo";
@@ -32,7 +32,7 @@ export function createPublicPhotoUpload(initialToken: string, initialIdToken?: s
   }
 
   function prepare(freshIdToken?: string): Promise<void> {
-    if (closed || (jwtExpiresAt(token) ?? 0) <= Date.now()) return Promise.resolve();
+    if (closed || !cleverVetSubject(token) || (jwtExpiresAt(token) ?? 0) <= Date.now()) return Promise.resolve();
     if (check) return freshIdToken ? check.then(() => prepare(freshIdToken)) : check;
     const fresh = currentPhotoIdToken(token, freshIdToken);
     if (fresh) {
@@ -64,7 +64,7 @@ export function createPublicPhotoUpload(initialToken: string, initialIdToken?: s
     prepare,
     async revoke() {
       const credential = token;
-      if (!credential || endpoint === "legacy") return;
+      if (!credential || endpoint !== "session") return;
       await check;
       const response = await authRequest("DELETE", credential);
       if (response.status !== 204 && response.status !== 404) throw Error("PHOTO_SESSION_DELETE_FAILED");

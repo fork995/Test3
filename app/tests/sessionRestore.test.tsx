@@ -9,8 +9,8 @@ import { STAY_TOKEN_EVENT } from "../src/stayAuth";
 let container: HTMLDivElement;
 let root: Root;
 
-function jwt(exp = Math.floor(Date.now() / 1000) + 3600) {
-  const payload = btoa(JSON.stringify({ exp }))
+function jwt(exp = Math.floor(Date.now() / 1000) + 3600, subject?: string) {
+  const payload = btoa(JSON.stringify({ exp, ...(subject ? { iss: "https://dev-l4aq9wjx.eu.auth0.com/", sub: subject } : {}) }))
     .replace(/=/g, "")
     .replace(/\+/g, "-")
     .replace(/\//g, "_");
@@ -53,7 +53,7 @@ async function remount() {
   await render();
 }
 
-async function stayLogin(token: string) {
+async function stayLogin(token: string, idToken?: string) {
   await render();
   await act(async () => {
     window.dispatchEvent(
@@ -61,6 +61,7 @@ async function stayLogin(token: string) {
         detail: {
           version: 1,
           token,
+          idToken,
           capturedAt: Date.now(),
           expiresAt: Date.now() + 3_600_000,
         },
@@ -79,20 +80,38 @@ function button(name: string) {
 }
 
 it("saves a verified Stay login and restores it after the tab is reopened", async () => {
-  const token = jwt();
-  const fetcher = vi.fn(async () => response());
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const token = jwt(exp, "test|vet"), idToken = jwt(exp + 300, "test|vet");
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/auth/session")) {
+      const requestHeaders = new Headers(init?.headers);
+      expect(requestHeaders.get("authorization")).toBe(`Bearer ${token}`);
+      expect(requestHeaders.get("x-clevervet-id-token")).toBe(init?.method === "POST" ? idToken : null);
+      return init?.method === "DELETE" ? new Response(null, { status: 204 }) : response(200, { active: true });
+    }
+    expect(url).toBe("https://backend.clevervet.tech/api/branches");
+    return response();
+  });
   vi.stubGlobal("fetch", fetcher);
-  await stayLogin(token);
+  await stayLogin(token, idToken);
   expect(JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)!)).toMatchObject({
     version: 1,
     accessToken: token,
   });
+  expect(localStorage.getItem(AUTH_SESSION_KEY)).not.toContain(idToken);
   expect(container.querySelector(".bottom-nav")).not.toBeNull();
 
   await remount();
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/auth/session")).map(([, init]) => init?.method))
+    .toEqual(["POST", "GET"]);
   expect(container.querySelector(".bottom-nav")).not.toBeNull();
   expect(container.querySelector("#jwt")).toBeNull();
+  const settings = [...container.querySelectorAll<HTMLButtonElement>("button")]
+    .find(node => node.textContent?.includes("Настройки"));
+  await act(async () => settings!.click());
+  await act(async () => button("Выйти и очистить данные").click());
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/auth/session")).map(([, init]) => init?.method))
+    .toEqual(["POST", "GET", "DELETE"]);
 });
 
 it("shows restoration instead of flashing the login form", async () => {
