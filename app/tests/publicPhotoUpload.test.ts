@@ -59,6 +59,24 @@ describe("public photo adapter", () => {
     expect(await adapter.upload(id, jpeg)).toBe(photo);
   });
 
+  it("recognizes a legacy backend when CORS hides the missing session route", async () => {
+    const photoRequests: Headers[] = [];
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/api/auth/session")) throw new TypeError("CORS");
+      const auth = new Headers(init.headers);
+      photoRequests.push(auth);
+      return auth.has("x-clevervet-id-token") ? Response.json({ confirmed: true, photo })
+        : Response.json({ error: "AUTH_REQUIRED" }, { status: 401 });
+    });
+    const adapter = createPublicPhotoUpload(access, identity, fetchImpl as unknown as typeof fetch);
+    await adapter.prepare();
+    expect(await adapter.upload(id, jpeg)).toBe(photo);
+    expect(photoRequests).toHaveLength(2);
+    expect(photoRequests[0].get("x-clevervet-id-token")).toBeNull();
+    expect(photoRequests[1].get("x-clevervet-id-token")).toBe(identity);
+    expect(photoRequests[1].get("x-request-id")).toBe(photoRequests[0].get("x-request-id"));
+  });
+
   it("uses the current caller pair and emits one public POST with a UUID", async () => {
     const fetchImpl = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ confirmed: true, photo }));
     const adapter = createPublicPhotoUpload(access, identity, fetchImpl as unknown as typeof fetch);

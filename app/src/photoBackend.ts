@@ -84,14 +84,27 @@ export function createPublicPhotoUpload(initialToken: string, initialIdToken?: s
       request = controller;
       const timer = setTimeout(() => controller.abort(), 90_000);
       try {
-        const response = await fetchImpl(publicPhotoUrl, {
+        const requestId = crypto.randomUUID();
+        const send = (providedId?: string) => fetchImpl(publicPhotoUrl, {
           method: "POST", mode: "cors", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/jpeg", "X-Patient-Id": patientId,
-            "X-Request-ID": crypto.randomUUID(), ...(identity ? { "X-CleverVet-ID-Token": identity } : {}) },
+            "X-Request-ID": requestId, ...(providedId ? { "X-CleverVet-ID-Token": providedId } : {}) },
           body: jpeg, signal: controller.signal,
         });
-        const data: unknown = await response.json().catch(() => null);
-        const value = data && typeof data === "object" ? data as { confirmed?: unknown; photo?: unknown; error?: unknown } : {};
+        const read = async (response: Response) => {
+          const data: unknown = await response.json().catch(() => null);
+          return data && typeof data === "object" ? data as { confirmed?: unknown; photo?: unknown; error?: unknown } : {};
+        };
+        let response = await send(identity);
+        let value = await read(response);
+        // An old backend may hide its missing session endpoint behind CORS.
+        const legacyId = !closed && !sessionReady && !identity && response.status === 401 &&
+          value.error === "AUTH_REQUIRED" ? currentPhotoIdToken(token, idToken) : undefined;
+        if (legacyId) {
+          endpoint = "legacy";
+          response = await send(legacyId);
+          value = await read(response);
+        }
         if (!response.ok) {
           const code = typeof value.error === "string" ? value.error : "HTTP_ERROR";
           if (code === "SESSION_STORAGE_UNAVAILABLE")
