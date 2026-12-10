@@ -156,6 +156,8 @@ function uploadPorts(locate: LocatePatient, scoped: boolean, fetchImpl: typeof f
     try { const result = await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: jpeg, ContentType: "image/jpeg" }), { abortSignal: AbortSignal.timeout(10000) });
       return { status: result.$metadata.httpStatusCode ?? 200, ms: ms(start) };
     } catch (error) { const value = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (value.name === "ExpiredToken" || value.name === "ExpiredTokenException")
+        throw new UploadError("S3_CREDENTIALS_EXPIRED", 401);
       const signature = ["SignatureDoesNotMatch", "InvalidAccessKeyId", "InvalidToken"].includes(value.name ?? "");
       throw new UploadError(signature ? "S3_SIGNATURE_INVALID" : value.$metadata?.httpStatusCode ?
         `S3_PUT_HTTP_${value.$metadata.httpStatusCode}` : "S3_PUT_NETWORK", 502, { cause: error });
@@ -167,6 +169,8 @@ function uploadPorts(locate: LocatePatient, scoped: boolean, fetchImpl: typeof f
     try { const result = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }), { abortSignal: AbortSignal.timeout(10000) });
       return { status: result.$metadata.httpStatusCode ?? 200, ms: ms(start), size: result.ContentLength };
     } catch (error) { const value = error as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (value.name === "ExpiredToken" || value.name === "ExpiredTokenException")
+        throw new UploadError("S3_CREDENTIALS_EXPIRED", 401);
       const signature = ["SignatureDoesNotMatch", "InvalidAccessKeyId", "InvalidToken"].includes(value.name ?? "");
       throw new UploadError(signature ? "S3_SIGNATURE_INVALID" : value.$metadata?.httpStatusCode ?
         `S3_HEAD_HTTP_${value.$metadata.httpStatusCode}` : "S3_HEAD_NETWORK", 502, { cause: error });

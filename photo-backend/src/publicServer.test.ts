@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { generateKeyPair, SignJWT } from "jose";
 import sharp from "sharp";
 import { createScopedUploadPorts, type UploadPorts } from "./adminPhoto.js";
 import { audience, issuer, originalClientId } from "./oidcSession.js";
-import { createPublicServer, parsePhotoPolicy, verifyPhotoIdentity } from "./publicServer.js";
+import { PhotoSessions, sessionLifetime } from "./photoSessions.js";
+import { createPublicServer, parseLegacyGrants, parsePhotoPolicy, verifyPhotoAccess, verifyPhotoIdentity } from "./publicServer.js";
 
 const location = { branchId: randomUUID(), departmentId: randomUUID() };
 const rule = { subject: "synthetic|vet", ...location };
@@ -24,18 +28,19 @@ const headers = {
 };
 
 async function jwt(aud: string, { subject = rule.subject, expires = "10m", key = trusted.privateKey,
-  iss = issuer } = {}) {
+  iss = issuer, expiration = undefined as number | undefined } = {}) {
   return new SignJWT({ "https://storage.yandexcloud.net/credentials": {
-    accessKeyId: "synthetic-access", secretAccessKey: "synthetic-secret",
+    accessKeyId: "synthetic-access", secretAccessKey: "synthetic-secret", ...(expiration ? { expiration } : {}),
   } }).setProtectedHeader({ alg: "RS256" }).setSubject(subject).setIssuer(iss)
-    .setAudience(aud).setExpirationTime(expires).sign(key);
+    .setAudience(aud).setIssuedAt().setExpirationTime(expires).sign(key);
 }
 
 async function setup(t: TestContext, { enabled = true, etag = '"version"' as string | null, putStatus = 200,
   getDenied = false, changeBeforePut = false, ambiguousPut = false, applied = undefined as boolean | undefined,
   card = activeCard as typeof activeCard | null, cardBeforePut = undefined as typeof activeCard | null | undefined,
   policy = [rule], upstreamPatientId = patientId, patientLocation = location, locationBeforePut = undefined as typeof location | undefined,
-  patientIdBeforePut = undefined as string | undefined, listStatus = 200, invalidList = false } = {}) {
+  patientIdBeforePut = undefined as string | undefined, listStatus = 200, invalidList = false,
+  sessions = undefined as PhotoSessions | undefined, legacy = false } = {}) {
   const calls: string[] = [];
   const locationsQueried: string[] = [];
   let photo: string | undefined;
@@ -95,8 +100,11 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
       return { status: 200, ms: 1, size };
     },
   };
-  const server = createPublicServer({ policy: enabled ? policy : [],
+  const server = createPublicServer({ policy: enabled && !legacy ? policy : [], sessions,
+    ...(legacy ? { legacyGrants: parseLegacyGrants(JSON.stringify([{ ...rule, patientId }])) } : {}),
     ports: locations => ({ ...createScopedUploadPorts(locations, cleverVet), ...storage }),
+    fixedPorts: () => ({ ...createScopedUploadPorts([location], cleverVet), ...storage }),
+    verifyAccess: access => verifyPhotoAccess(access, async () => trusted.publicKey),
     verify: (access, id) => verifyPhotoIdentity(access, id, async () => trusted.publicKey) });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -115,6 +123,100 @@ test("health exposes only availability and writes are disabled without a policy"
   for (const path of ["/admin", "/health", "/api/mock/patients/a/photo", "/api/health?details=1"]) {
     assert.equal((await fetch(base + path)).status, 404);
   }
+});
+
+function sessionFile(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "photo-session-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return { file: join(dir, "sessions.aead"), key: randomBytes(32) };
+}
+
+function authCall(base: string, method: string, idToken?: string, authorization = headers.authorization) {
+  return fetch(base + "/api/auth/session", { method, headers: {
+    origin, authorization, ...(idToken ? { "x-clevervet-id-token": idToken } : {}),
+  } });
+}
+
+test("registers encrypted credentials, restores them after restart and keeps the approved legacy patient scope", async t => {
+  const { file, key } = sessionFile(t);
+  const first = await setup(t, { sessions: new PhotoSessions(file, key), legacy: true });
+  const mismatched = await jwt(originalClientId, { subject: "synthetic|different" });
+  assert.equal((await authCall(first.base, "POST", mismatched)).status, 401);
+  const registered = await authCall(first.base, "POST", headers["x-clevervet-id-token"]);
+  assert.equal(registered.status, 200);
+  const state = await registered.json();
+  assert.equal(state.active, true);
+  assert.equal(state.expiresAt - state.updatedAt, sessionLifetime);
+  assert.equal(state.storageExpiresAt, null);
+  const disk = readFileSync(file);
+  for (const secret of [headers["x-clevervet-id-token"], headers.authorization.slice(7), "synthetic-secret"]) {
+    assert.equal(JSON.stringify(state).includes(secret), false);
+    assert.equal(disk.includes(secret), false);
+  }
+  const restored = await setup(t, { sessions: new PhotoSessions(file, key), legacy: true });
+  const status = await authCall(restored.base, "GET");
+  assert.equal(status.status, 200);
+  assert.deepEqual(await status.json(), state);
+  const anotherBearer = `Bearer ${await jwt(audience, { expires: "12m" })}`;
+  assert.equal((await authCall(restored.base, "GET", undefined, anotherBearer)).status, 401);
+  assert.equal((await authCall(restored.base, "DELETE", undefined, anotherBearer)).status, 204);
+  const otherSubject = "synthetic|not-allowed";
+  assert.equal((await authCall(restored.base, "POST", await jwt(originalClientId, { subject: otherSubject }),
+    `Bearer ${await jwt(audience, { subject: otherSubject })}`)).status, 403);
+  const noId: Partial<typeof headers> = { ...headers };
+  delete noId["x-clevervet-id-token"];
+  assert.equal((await restored.post({ ...noId, "x-patient-id": randomUUID() } as HeadersInit)).status, 403);
+  assert.deepEqual(restored.calls, []);
+  assert.equal((await restored.post(noId as HeadersInit)).status, 200);
+  assert.equal((await authCall(restored.base, "DELETE")).status, 204);
+  assert.equal((await restored.post(noId as HeadersInit)).status, 401);
+  const afterLogout = await setup(t, { sessions: new PhotoSessions(file, key) });
+  assert.equal((await authCall(afterLogout.base, "GET")).status, 401);
+});
+
+test("rejects expired access, ID and signed storage credentials and a corrupted session file", async t => {
+  const { file, key } = sessionFile(t);
+  const server = await setup(t, { sessions: new PhotoSessions(file, key) });
+  const expiredAccess = `Bearer ${await jwt(audience, { expires: "-1m" })}`;
+  assert.equal((await authCall(server.base, "POST", headers["x-clevervet-id-token"], expiredAccess)).status, 401);
+  assert.equal((await authCall(server.base, "POST", await jwt(originalClientId, { expires: "-1m" }))).status, 401);
+  const expiration = Math.floor(Date.now() / 1000) - 600;
+  const expiredStorage = await authCall(server.base, "POST", await jwt(originalClientId, { expiration }));
+  assert.deepEqual(await expiredStorage.json(), { error: "S3_CREDENTIALS_EXPIRED" });
+  assert.equal((await authCall(server.base, "POST", headers["x-clevervet-id-token"])).status, 200);
+  const ciphertext = readFileSync(file);
+  ciphertext[ciphertext.length - 1] ^= 1;
+  writeFileSync(file, ciphertext);
+  for (const backend of [server, await setup(t, { sessions: new PhotoSessions(file, key) })]) {
+    const response = await authCall(backend.base, "GET");
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "SESSION_STORAGE_UNAVAILABLE" });
+    assert.deepEqual(backend.calls, []);
+  }
+});
+
+test("new token pairs replace existing sessions, identical pairs keep the deadline and 24 hours is enforced", async t => {
+  const { file, key } = sessionFile(t);
+  let now = Date.now();
+  const storage = new PhotoSessions(file, key, () => now);
+  const { base } = await setup(t, { sessions: storage });
+  const old = `Bearer ${await jwt(audience, { expires: "2d" })}`;
+  const oldId = await jwt(originalClientId, { expires: "2d" });
+  const first = await (await authCall(base, "POST", oldId, old)).json();
+  now += 1000;
+  assert.deepEqual(await (await authCall(base, "POST", oldId, old)).json(), first);
+  const fresh = `Bearer ${await jwt(audience, { expires: "3d" })}`;
+  const freshId = await jwt(originalClientId, { expires: "3d" });
+  const updated = await (await authCall(base, "POST", freshId, fresh)).json();
+  assert.equal(updated.createdAt, first.createdAt);
+  assert.equal(updated.updatedAt, now);
+  assert.equal(updated.expiresAt, now + sessionLifetime);
+  assert.equal((await authCall(base, "POST", oldId, old)).status, 409);
+  assert.equal((await authCall(base, "GET", undefined, old)).status, 401);
+  now += sessionLifetime;
+  storage.prune();
+  assert.equal((await authCall(base, "GET", undefined, fresh)).status, 401);
+  assert.equal(new PhotoSessions(file, key, () => now).get(rule.subject, fresh.slice(7)), undefined);
 });
 
 test("preflight permits only Pages, POST and the upload headers", async t => {

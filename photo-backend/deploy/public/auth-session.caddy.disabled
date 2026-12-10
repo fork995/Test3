@@ -1,0 +1,10 @@
+@photoSession {
+	path /api/auth/session
+	method GET POST DELETE OPTIONS
+}
+handle @photoSession {
+	request_body {
+		max_size 1024
+	}
+	import clevervet_backend
+}
