@@ -37,6 +37,7 @@ import {
   saveDepartmentPreference,
 } from "./preferences";
 import { initialDepartment } from "./departmentSelection";
+import { hasScheduledTaskOn } from "./hourlySummary";
 import {
   deviceZone,
   validZone,
@@ -215,6 +216,7 @@ function Department({
   const [editing, setEditing] = useState<{
     target: ResultTarget;
     chain: import("./model").Chain;
+    defaultPaintColor?: string;
   } | null>(null);
   const [writeNotice, setWriteNotice] = useState("");
   const clearWriteNotice = useCallback(() => setWriteNotice(""), []);
@@ -380,13 +382,17 @@ function Department({
     [periods, day, clock, zone, choice, reference],
   );
   const [category, setCategory] = useState("ALL"),
-    [selection, setSelection] = useState<Selection | null>(null),
+    [selection, setSelection] = useState<(Selection & { gridCell?: boolean }) | null>(null),
     [expanded, setExpanded] = useState(new Set<string>()),
     [history, setHistory] = useState(false);
   const select = useCallback(
-    (s: Selection) =>
+    (s: Selection & { gridCell?: boolean }) =>
       setSelection({ ...s, patient: s.patient ?? selected ?? undefined }),
     [selected],
+  );
+  const selectGrid = useCallback(
+    (s: Selection) => select({ ...s, gridCell: s.at !== undefined }),
+    [select],
   );
   const openPatient = (p: Patient, openActions = false) => {
     setSelected(p);
@@ -1249,7 +1255,7 @@ function Department({
                         end={period.end}
                         zone={zone}
                         now={now}
-                        onSelect={select}
+                        onSelect={selectGrid}
                       />
                     </>
                   ) : (
@@ -1450,6 +1456,7 @@ function Department({
       {editing && source.results && writeEnabled && (
         <ResultEditor
           initial={editing.target}
+          defaultPaintColor={editing.defaultPaintColor}
           chain={editing.chain}
           writer={source.results}
           onClose={() => setEditing(null)}
@@ -1596,6 +1603,9 @@ function Department({
                       chain: selection.index.chain,
                     },
                     chain: selection.index.chain,
+                    defaultPaintColor: selection.gridCell && !existing && hasScheduledTaskOn(revision, at, zone)
+                      ? revision.color
+                      : undefined,
                   });
                   setSelection(null);
                   setWriteNotice("");

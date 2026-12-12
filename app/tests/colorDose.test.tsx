@@ -225,6 +225,7 @@ for (const type of CATEGORIES)
           calls = server([chain]);
         const sourceColor = chain.elements[0].color,
           base = manual ? EMPTY : sourceColor;
+        const inherits = status === "EXECUTED" && !manual && sourceColor === "yellow";
         await login();
         await grid();
         expect(fill()).toBe(base);
@@ -247,16 +248,21 @@ for (const type of CATEGORIES)
               '[aria-label="Подкрашивать"]',
             ) as HTMLInputElement
           ).checked,
-        ).toBe(false);
+        ).toBe(inherits);
+        if (inherits) {
+          expect(container.querySelector('[aria-label="Жёлтый"]')?.getAttribute("aria-pressed")).toBe("true");
+        }
         await click(button("Сохранить"));
         expect(fill()).toBe(base);
-        expect(calls.find((c) => c.method === "PUT")!.body).not.toHaveProperty(
-          "color",
-        );
+        const firstWrite = calls.find((c) => c.method === "PUT")!.body;
+        if (inherits) expect(firstWrite).toHaveProperty("color", sourceColor);
+        else expect(firstWrite).not.toHaveProperty("color");
         await reload();
         expect(fill()).toBe(base);
         await edit();
-        await click(container.querySelector('[aria-label="Подкрашивать"]')!);
+        const paint = container.querySelector<HTMLInputElement>('[aria-label="Подкрашивать"]')!;
+        expect(paint.checked).toBe(inherits);
+        if (!paint.checked) await click(paint);
         await click(container.querySelector('[aria-label="Светло-жёлтый"]')!);
         await click(button("Сохранить"));
         expect(fill()).toBe("lightyellow");
@@ -297,6 +303,36 @@ for (const type of CATEGORIES)
           false,
         );
       });
+it("keeps the manual opt-out for a new completed mark and does not carry color to an unpainted cell", async () => {
+  const colored = rawChain();
+  colored.elements[0].color = "lightblue";
+  const plain = rawChain("MONITORING");
+  plain.id = "synthetic-plain-chain";
+  plain.elements[0].id = "synthetic-plain-revision";
+  plain.elements[0].color = "";
+  const calls = server([colored, plain]);
+  const paint = () => container.querySelector<HTMLInputElement>('[aria-label="Подкрашивать"]')!;
+  const open = async (label: string) => {
+    await click(container.querySelector(`.hour-cell[aria-label*="${label}"][aria-label*="08:00"]`)!);
+    await click(button("Отметить выполнение"));
+    await click(button("✓ Выполнено"));
+  };
+  await login();
+  await grid();
+  await open("MEDICATION");
+  expect(paint().checked).toBe(true);
+  expect(container.querySelector('[aria-label="Голубой"]')?.getAttribute("aria-pressed")).toBe("true");
+  await click(paint());
+  expect(paint().checked).toBe(false);
+  await click(button("Сохранить"));
+  expect(calls.filter((c) => c.method === "PUT").at(-1)!.body).not.toHaveProperty("color");
+  expect(colored.elements[0].color).toBe("lightblue");
+  await open("MONITORING");
+  expect(paint().checked).toBe(false);
+  await click(button("Сохранить"));
+  expect(calls.filter((c) => c.method === "PUT").at(-1)!.body).not.toHaveProperty("color");
+  expect(plain.elements[0].color).toBe("");
+});
 const doses = [
   ["Ветгаб", 20, "MILLIGRAM", "20 мг/кг"],
   ["Серения", 1, "MILLIGRAM", "1 мг/кг"],

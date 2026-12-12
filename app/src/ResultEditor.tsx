@@ -20,6 +20,7 @@ import {
 } from "./resultColors";
 export function ResultEditor({
   initial,
+  defaultPaintColor,
   chain,
   writer,
   onClose,
@@ -28,6 +29,7 @@ export function ResultEditor({
   onExpire,
 }: {
   initial: ResultTarget;
+  defaultPaintColor?: string;
   chain: Chain;
   writer: ResultWriter;
   onClose: () => void;
@@ -52,17 +54,21 @@ export function ResultEditor({
   const [reason, setReason] = useState(
     initial.existing?.status === "NOT_EXECUTED" ? initial.existing.reason : "",
   );
-  const [paint, setPaint] = useState(!!initial.existing?.color);
-  const [pickedColor, setPickedColor] = useState<string | null>(
-    initial.existing?.color || null,
-  );
-  const [colorTouched, setColorTouched] = useState(false);
+  const inheritedColor =
+    status === "EXECUTED" && !initial.existing && isResultColor(defaultPaintColor)
+      ? defaultPaintColor
+      : null;
+  const [paintOverride, setPaintOverride] = useState<boolean | null>(null);
+  const [colorOverride, setColorOverride] = useState<string | null>(null);
+  const pickedColor = colorOverride ?? (initial.existing?.color || inheritedColor);
+  const paint = paintOverride ?? (!!initial.existing?.color || inheritedColor !== null);
+  const colorTouched = paintOverride !== null || colorOverride !== null;
   const colorMissing =
     paint &&
     !isResultColor(pickedColor) &&
     !(pickedColor && pickedColor === initial.existing?.color);
   let colorChange: ResultColorChange | undefined;
-  if (colorTouched) {
+  if (colorTouched || inheritedColor !== null) {
     if (!paint) colorChange = { kind: "clear" };
     else if (
       pickedColor !== initial.existing?.color &&
@@ -358,10 +364,7 @@ export function ResultEditor({
                   type="checkbox"
                   aria-label="Подкрашивать"
                   checked={paint}
-                  onChange={(e) => {
-                    setPaint(e.target.checked);
-                    setColorTouched(true);
-                  }}
+                  onChange={(e) => setPaintOverride(e.target.checked)}
                 />
                 Подкрашивать
               </label>
@@ -381,10 +384,7 @@ export function ResultEditor({
                         aria-label={c.label}
                         title={c.label}
                         aria-pressed={pickedColor === c.value}
-                        onClick={() => {
-                          setPickedColor(c.value);
-                          setColorTouched(true);
-                        }}
+                        onClick={() => setColorOverride(c.value)}
                       >
                         <span aria-hidden="true">
                           {pickedColor === c.value ? "✓" : ""}

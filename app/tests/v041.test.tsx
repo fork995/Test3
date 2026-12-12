@@ -345,6 +345,7 @@ for (const status of ["EXECUTED", "NOT_EXECUTED"] as const)
     expect(writes).toHaveLength(1);
     expect(writes[0].url).toMatch(/\/medical-records\/fake-card\/prescriptions\/lid-revision\/execution-results\/[^/]+$/);
     expect(writes[0].body).toMatchObject({status, hour:iso(at)});
+    expect(writes[0].body).not.toHaveProperty("color");
     if (status === "EXECUTED") expect(writes[0].body?.comment).toBe("Проверка 🐈");
     else expect(writes[0].body?.reason).toBe("DEVICE_ABSENT");
     expect(calls.slice(calls.indexOf(writes[0]) + 1).some(c => c.method === "GET" && c.url.endsWith("/prescription-chains"))).toBe(true);
@@ -387,7 +388,8 @@ for (const status of ["EXECUTED", "NOT_EXECUTED"] as const)
     expect(cell().style.getPropertyValue("--cell-fill")).toBe(original);
     expect(cell().textContent).toContain(status === "EXECUTED" ? "✓" : "×");
     const written = calls.find((c) => c.method === "PUT")!.body!;
-    expect(written).not.toHaveProperty("color");
+    if (status === "EXECUTED") expect(written.color).toBe(original);
+    else expect(written).not.toHaveProperty("color");
     expect(written.hour).toBe(iso(at));
     expect(written.status).toBe(status);
     if (status === "EXECUTED") {
