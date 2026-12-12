@@ -3,6 +3,7 @@ import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../src/App";
+import { saveSession } from "../src/authSession";
 import { GRID_HOUR } from "../src/Grid";
 import { workChains } from "./workFixtures";
 import { T, rawPatients, rawChains, branches } from "./fixtures";
@@ -985,6 +986,38 @@ it("details show the selected revision without the removed revision-history cont
   );
   expect(data.find((c) => c.id === "med")!.elements).toHaveLength(2);
   expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it("allows the first refresh after restoring a session directly to Patients", async () => {
+  const expiry = Date.now() + 3_600_000;
+  const payload = btoa(JSON.stringify({ exp: Math.floor(expiry / 1000) })).replace(/=+$/, "");
+  saveSession(`synthetic.${payload}.not-a-signature`, expiry);
+  const calls = realMock([{
+    id: "cold-start-chain",
+    name: "Synthetic cold start",
+    type: "MONITORING",
+    elements: [{ id: "cold-start-entry", dates: { start: T(18, 8), periodicity: 0 }, results: [] }],
+  }]);
+  await render();
+
+  const cards = container.querySelectorAll(".patient-card");
+  expect(cards).toHaveLength(2);
+  expect(container.querySelector(".general-feed-heading")).toBeNull();
+  const summary = () => container.querySelector('.patient-card [aria-label="Почасовая сводка"]')!.textContent;
+  expect(summary()).toContain("Сейчас: …");
+  const refresh = container.querySelector<HTMLButtonElement>(
+    '.patient-home-header [aria-label="Обновить пациентов"]',
+  )!;
+  expect(refresh.disabled).toBe(false);
+
+  const before = calls.length;
+  await act(async () => refresh.click());
+  expect(calls.slice(before).filter((url) => url.endsWith("/patients"))).toHaveLength(1);
+  expect(calls.slice(before).filter((url) => !url.endsWith("/patients"))).toHaveLength(2);
+  expect(summary()).toContain("Сейчас: 1");
+  expect(summary()).toContain("След. час:");
+  expect(summary()).not.toContain("…");
+  expect(container.querySelector(".general-feed-heading")).toBeNull();
 });
 
 it("refreshes both hourly counters directly from the Patients screen", async () => {

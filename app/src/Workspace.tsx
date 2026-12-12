@@ -418,6 +418,11 @@ function Department({
     active.some(
       (p) => !["ready", "error"].includes(snapshot.get(p.cardId)?.phase || ""),
     );
+  // Cards without a snapshot have not started loading on a cold Patients screen.
+  const patientSchedulesInFlight = active.some((p) => {
+    const phase = snapshot.get(p.cardId)?.phase;
+    return phase === "queued" || phase === "loading";
+  });
   const extraCategories = useMemo(
     () =>
       [
@@ -583,12 +588,12 @@ function Department({
         ) || null,
       );
   }, [complete, errors, lastSuccess, patientsTime, active, snapshot]);
-  async function refreshDepartment() {
+  async function refreshDepartment(fromPatients = false) {
     if (
       refreshingRef.current ||
       dischargingRef.current ||
       patientsLoading ||
-      pending ||
+      (fromPatients ? patientSchedulesInFlight : pending) ||
       !branch ||
       !departmentId
     )
@@ -966,7 +971,7 @@ function Department({
               <div className="patient-home-actions">
                 <span className="patient-count" aria-label={`Пациентов: ${patientsLoading || patientsError || !departmentId ? "данные недоступны" : active.length}`}>{patientsLoading || patientsError || !departmentId ? "…" : active.length}</span>
                 {source.entities && branch && departmentId && <button type="button" className="patient-header-button" aria-label="Добавить пациента" disabled={!writeEnabled || patientsLoading || refreshingAll} onClick={() => { dischargingRef.current = true; setPatientEntity({}); }}>+</button>}
-                <button type="button" className="patient-refresh" aria-busy={refreshingAll} disabled={pending || patientsLoading || refreshingAll || !departmentId} onClick={() => void refreshDepartment()} aria-label="Обновить пациентов" title="Обновить пациентов">{refreshingAll ? "…" : "↻"}</button>
+                <button type="button" className="patient-refresh" aria-busy={refreshingAll} disabled={patientSchedulesInFlight || patientsLoading || refreshingAll || !departmentId} onClick={() => void refreshDepartment(true)} aria-label="Обновить пациентов" title="Обновить пациентов">{refreshingAll ? "…" : "↻"}</button>
               </div>
             </div>
             {unknownPatients.length > 0 && (
