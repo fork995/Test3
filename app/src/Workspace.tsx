@@ -966,7 +966,7 @@ function Department({
               <div className="patient-home-actions">
                 <span className="patient-count" aria-label={`Пациентов: ${patientsLoading || patientsError || !departmentId ? "данные недоступны" : active.length}`}>{patientsLoading || patientsError || !departmentId ? "…" : active.length}</span>
                 {source.entities && branch && departmentId && <button type="button" className="patient-header-button" aria-label="Добавить пациента" disabled={!writeEnabled || patientsLoading || refreshingAll} onClick={() => { dischargingRef.current = true; setPatientEntity({}); }}>+</button>}
-                <button className="patient-refresh" disabled={patientsLoading || refreshingAll || !departmentId} onClick={() => setPatientsRefresh((n) => n + 1)} aria-label="Обновить пациентов" title="Обновить пациентов">↻</button>
+                <button type="button" className="patient-refresh" aria-busy={refreshingAll} disabled={pending || patientsLoading || refreshingAll || !departmentId} onClick={() => void refreshDepartment()} aria-label="Обновить пациентов" title="Обновить пациентов">{refreshingAll ? "…" : "↻"}</button>
               </div>
             </div>
             {unknownPatients.length > 0 && (

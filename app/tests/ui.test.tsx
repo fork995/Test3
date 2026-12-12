@@ -987,6 +987,81 @@ it("details show the selected revision without the removed revision-history cont
   expect(fetch).toHaveBeenCalledTimes(4);
 });
 
+it("refreshes both hourly counters directly from the Patients screen", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse(T(18, 10, 31)));
+  const raw = [10, 11].map((hour) => ({
+    id: `test-chain-${hour}`,
+    name: `Synthetic ${hour}`,
+    type: "MONITORING",
+    elements: [{
+      id: `test-entry-${hour}`,
+      dates: { start: T(18, hour), periodicity: 0 },
+      endDate: T(18, hour + 1),
+      results: [] as { id: string; hour: string; status: string }[],
+    }],
+  }));
+  const calls = realMock(raw);
+  await connect();
+  await nav("Пациенты");
+
+  const counters = () => container.querySelector(
+    '.patient-card [aria-label="Почасовая сводка"]',
+  )!.textContent;
+  expect(counters()).toContain("Сейчас: 1");
+  expect(counters()).toContain("След. час: 1");
+
+  const before = calls.length;
+  raw.forEach((chain, index) => {
+    chain.elements[0].results = [{
+      id: `test-mark-${index}`, hour: T(18, 10 + index), status: "NOT_EXECUTED",
+    }];
+  });
+  await click(container.querySelector('.patient-home-header [aria-label="Обновить пациентов"]')!);
+
+  const refreshCalls = calls.slice(before);
+  expect(refreshCalls.filter((url) => url.endsWith("/patients"))).toHaveLength(1);
+  expect(refreshCalls.some((url) => !url.endsWith("/patients"))).toBe(true);
+  expect(counters()).toContain("Сейчас: 0");
+  expect(counters()).toContain("След. час: 0");
+  expect(container.querySelector(".general-feed-heading")).toBeNull();
+});
+
+it("keeps the Patients cards and unlocks refresh after a failed request without starting overlapping refreshes", async () => {
+  realMock();
+  const originalFetch = globalThis.fetch;
+  let finishRequest!: (response: Response) => void;
+  let patientRequests = 0;
+  let hold = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+    if (url.endsWith("/patients")) {
+      patientRequests++;
+      if (hold) return new Promise<Response>((resolve) => { finishRequest = resolve; });
+    }
+    return originalFetch(url, options);
+  }));
+  await connect();
+  await nav("Пациенты");
+  const refresh = container.querySelector<HTMLButtonElement>(
+    '.patient-home-header [aria-label="Обновить пациентов"]',
+  )!;
+  const before = patientRequests;
+  const cards = container.querySelectorAll(".patient-card").length;
+  expect(cards).toBeGreaterThan(0);
+
+  hold = true;
+  await act(async () => { refresh.click(); refresh.click(); });
+  expect(refresh.disabled).toBe(true);
+  expect(patientRequests).toBe(before + 1);
+  hold = false;
+  await act(async () => finishRequest(new Response(null, { status: 500 })));
+  expect(container.querySelectorAll(".patient-card")).toHaveLength(cards);
+  expect(refresh.disabled).toBe(false);
+
+  await act(async () => refresh.click());
+  expect(patientRequests).toBe(before + 2);
+  expect(container.querySelectorAll(".patient-card")).toHaveLength(cards);
+});
+
 it("rounded zero-window assignment moves from next hour to done and the patient counters reuse cached data", async () => {
   vi.spyOn(Date, "now").mockReturnValue(Date.parse(T(18, 10, 31)));
   const raw = [
