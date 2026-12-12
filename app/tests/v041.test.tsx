@@ -345,7 +345,8 @@ for (const status of ["EXECUTED", "NOT_EXECUTED"] as const)
     expect(writes).toHaveLength(1);
     expect(writes[0].url).toMatch(/\/medical-records\/fake-card\/prescriptions\/lid-revision\/execution-results\/[^/]+$/);
     expect(writes[0].body).toMatchObject({status, hour:iso(at)});
-    expect(writes[0].body).not.toHaveProperty("color");
+    if (status === "EXECUTED") expect(writes[0].body?.color).toBe("yellow");
+    else expect(writes[0].body).not.toHaveProperty("color");
     if (status === "EXECUTED") expect(writes[0].body?.comment).toBe("Проверка 🐈");
     else expect(writes[0].body?.reason).toBe("DEVICE_ABSENT");
     expect(calls.slice(calls.indexOf(writes[0]) + 1).some(c => c.method === "GET" && c.url.endsWith("/prescription-chains"))).toBe(true);
@@ -421,6 +422,29 @@ for (const status of ["EXECUTED", "NOT_EXECUTED"] as const)
     expect(raw.elements[0].color).toBe("yellow");
     expect(calls.some((c) => ["POST", "PATCH"].includes(c.method))).toBe(false);
   });
+it("inherits the color for a next-hour mark from the individual patient feed", async () => {
+  const raw = rawMedication(20);
+  raw.elements[0].color = "lightblue";
+  raw.elements[0].dates.start = iso(at + H);
+  const calls = mockServer([raw]);
+  await login();
+  await nav("Пациенты");
+  await click(container.querySelector(".patient-card")!);
+  const next = container.querySelector(".individual-workspace .next-block")!;
+  if (!next.querySelector(".work-item"))
+    await click(next.querySelector(".work-patient-toggle")!);
+  await click(next.querySelector(".work-item")!);
+  await click(button("Отметить выполнение"));
+  await click(button("✓ Выполнено"));
+  const paint = container.querySelector<HTMLInputElement>('[aria-label="Подкрашивать"]')!;
+  expect(paint.checked).toBe(true);
+  expect(container.querySelector('[aria-label="Голубой"]')?.getAttribute("aria-pressed")).toBe("true");
+  await click(button("Сохранить"));
+  const writes = calls.filter((c) => c.method === "PUT");
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body).toMatchObject({ status: "EXECUTED", hour: iso(at + H), color: "lightblue" });
+  expect(raw.elements[0].color).toBe("lightblue");
+});
 for (const value of [10, 20, 40, 50])
   it(`Lidocaine ${value} µg/kg/min is visible in general feed, individual feed, details, and editor`, async () => {
     const calls = mockServer([rawMedication(value)]);

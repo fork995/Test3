@@ -1603,7 +1603,8 @@ function Department({
                       chain: selection.index.chain,
                     },
                     chain: selection.index.chain,
-                    defaultPaintColor: selection.gridCell && !existing && hasScheduledTaskOn(revision, at, zone)
+                    defaultPaintColor: (selection.gridCell || selection.scheduled === true) &&
+                      !existing && hasScheduledTaskOn(revision, at, zone)
                       ? revision.color
                       : undefined,
                   });
