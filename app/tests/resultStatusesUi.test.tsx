@@ -384,15 +384,16 @@ it.each(["EXECUTED", "NOT_EXECUTED"])(
         box.querySelector('.hour-cell[aria-label*="10:00"]') as HTMLElement
       ).style.getPropertyValue("--cell-fill"),
     ).toBe("yellow");
-    await click(button("Общая лента", box.querySelector(".bottom-nav")!));
+    await click(button("Отделение", box.querySelector(".bottom-nav")!));
     expect(
       (box.querySelector(".hourly-overview") as HTMLDetailsElement).open,
     ).toBe(true);
     expect(summaryCell().textContent).toBe("1");
     expect(summaryCell().getAttribute("data-status")).toBe("overdue");
+    const pastTab = box.querySelector(".ward-past")!;
+    expect(pastTab.textContent).toContain("1");
+    await click(pastTab);
     const past = box.querySelector(".past-block")!;
-    expect(past.querySelector(".time-toggle")?.textContent).toContain("1");
-    await click(past.querySelector(".time-toggle")!);
     await click(past.querySelector(".compact-feed-patient-toggle")!);
     expect(past.querySelector(".work-item")).not.toBeNull();
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(1);

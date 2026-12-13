@@ -255,7 +255,7 @@ it.each(["error", "unverified"] as const)(
     await click(
       button("Отмена", container.querySelector(".discharge-dialog")!),
     );
-    await click(button("Пациенты", container.querySelector(".bottom-nav")!));
+    await click(container.querySelector(".patient-hero-service > button")!);
     expect(container.querySelectorAll(".patient-card")).toHaveLength(3);
   },
 );

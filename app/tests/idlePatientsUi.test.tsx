@@ -24,7 +24,7 @@ it("groups only confirmed idle patients, starts collapsed and retains navigation
   const onPatient = vi.fn();
   function Board() {
     const [expanded, setExpanded] = useState(new Set<string>());
-    return <WorkBoard compact patients={patients} snapshot={new Map(snapshot)}
+    return <WorkBoard compact view="current" setView={() => {}} patients={patients} snapshot={new Map(snapshot)}
       period={sheetPeriods(patients)[1]} zone="UTC" now={Date.parse(T(18, 8, 42))}
       category="ALL" demo={false} history={false} expanded={expanded}
       setExpanded={setExpanded} onSelect={() => {}} onOpenPatient={onPatient} onRetry={() => {}} />;

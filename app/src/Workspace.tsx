@@ -15,7 +15,7 @@ import { ApiError, safeError } from "./api";
 import { cardState, CATEGORIES, LABELS, type Branch, type Patient } from "./model";
 import { type Source, receivedAt } from "./source";
 import { PrescriptionStore, type CardData } from "./store";
-import { WorkBoard } from "./WorkBoard";
+import { WorkBoard, type TimeView } from "./WorkBoard";
 import { ScheduleDiagnostics } from "./ScheduleDiagnostics";
 import { useOptionalRefresh } from "./useRefresh";
 import { Grid, type Selection } from "./Grid";
@@ -63,7 +63,7 @@ import {
   currentHourStart,
   summaryForHour,
 } from "./scheduleEngine";
-type Tab = "patients" | "general" | "archive" | "settings";
+import { WardMenu, WardShift, WardNavigation, WardIcon, type Tab } from "./WardControls";
 const FILTERS = [
   ["ALL", "Все назначения"],
   ["MEDICATION", "Препараты"],
@@ -232,19 +232,6 @@ function Department({
     action: "create" | PrescriptionAction;
     type?: import("./prescriptions").PrescriptionType;
   } | null>(null);
-  const feedMenu = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const closeOutside = (event: PointerEvent) => {
-      const menu = feedMenu.current;
-      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && feedMenu.current?.open) feedMenu.current.open = false;
-    };
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => { document.removeEventListener("pointerdown", closeOutside); document.removeEventListener("keydown", closeOnEscape); };
-  }, []);
   const dischargingRef = useRef(false);
   useEffect(() => {
     source.prescriptions?.setEnabled(writeEnabled);
@@ -394,9 +381,17 @@ function Department({
     (s: Selection) => select({ ...s, gridCell: s.at !== undefined }),
     [select],
   );
+  const [departmentTime, setDepartmentTime] = useState<TimeView>("current");
+  const [patientTime, setPatientTime] = useState<TimeView>("current");
+  const cardOpen = tab === "patients" && !!selected;
+  useEffect(() => {
+    // Switching between the list and a card must not inherit the previous scroll.
+    if (window.scrollY) window.scrollTo(0, 0);
+  }, [tab, selected?.cardId, mode, history]);
   const openPatient = (p: Patient, openActions = false) => {
     setSelected(p);
     setPatientActionsOpen(openActions);
+    setPatientTime(tab === "general" && !history ? departmentTime : "current");
     setMode("feed");
     setHistory(false);
     setTab("patients");
@@ -408,6 +403,7 @@ function Department({
       setSelected(null);
       setPatientActionsOpen(false);
     }
+    if (cardOpen) setHistory(false);
     setTab(next);
   };
   const selectedData = selected ? snapshot.get(selected.cardId) : undefined;
@@ -511,7 +507,7 @@ function Department({
     setChoice("auto");
   }
   const periodBar = (
-    <>
+    <WardShift period={period} now={now} zone={zone}>
       <div className="day-nav compact-day">
         <button
           className="icon-button"
@@ -550,7 +546,7 @@ function Department({
         </button>
         <span>{tab === "general" && zone === "Europe/Moscow" ? "МСК" : zone}</span>
       </div>
-    </>
+    </WardShift>
   );
   const categories = [...FILTERS, ...extraCategories.map((c) => [c, LABELS[c] || c])];
   const filters = (
@@ -568,6 +564,14 @@ function Department({
         ),
       )}
     </nav>
+  );
+  const filterLabel = category === "ALL" ? "Все категории" :
+    categories.find(([value]) => value === category)?.[1] || category;
+  const categoryMenu = (status?: React.ReactNode) => (
+    <WardMenu className="feed-extra ward-category" label={`Категория назначений · ${filterLabel}`}
+      title={<><WardIcon name="filter" size={17}/>{filterLabel}<WardIcon name="down" size={15}/></>}>
+      <div className="feed-extra-panel">{filters}{status}</div>
+    </WardMenu>
   );
   const individualPatients = useMemo(
     () => (selected ? [selected] : []),
@@ -661,10 +665,16 @@ function Department({
       </button>
     </div>
   );
+  const generalFilters = (status?: React.ReactNode) => (
+    <div className="ward-category-line">
+      {categoryMenu(status)}
+      <span>{branch?.departments.find(d => d.id === departmentId)?.name}</span>
+    </div>
+  );
   return (
     <>
       <main
-        className={`workspace mobile-workspace ${selected && tab === "patients" ? "individual-workspace test3-patient" : ""}`}
+        className={`workspace mobile-workspace ${cardOpen ? "individual-workspace test3-patient" : tab === "general" ? "ward-general" : ""}`}
       >
         {selectionNotice && tab !== "archive" && (
           <section className="panel" aria-label="Выбор отделения">
@@ -678,7 +688,7 @@ function Department({
           message={writeNotice}
           onExpire={clearWriteNotice}
         />
-        {source.demo && (
+        {source.demo && tab !== "general" && !cardOpen && (
           <p className="demo-banner">
             ДЕМО · Вымышленные данные · без запросов к API
           </p>
@@ -1087,7 +1097,11 @@ function Department({
         ) : selected && tab === "patients" ? (
           <>
             <PatientHero patient={selected} demo={source.demo} showActions={patientActionsOpen}
-              onBack={() => { setSelected(null); setPatientActionsOpen(false); }}
+              received={selectedData?.receivedAt ? formatStamp(selectedData.receivedAt, zone) : undefined}
+              status={<span className="ward-sync" data-stale={!selectedData?.receivedAt || selectedData.phase !== "ready"}>
+                {source.demo ? "Демо · " : "Получено · "}{selectedData?.receivedAt ? formatTime(selectedData.receivedAt, zone) : "—"}
+              </span>}
+              onBack={() => changeTab("patients")}
               onPhotoEdit={writeEnabled ? () => setPhotoPatient(selected) : undefined}
               onRefresh={() => void store.request(selected.cardId, true)}
               refreshing={selectedData?.phase === "queued" || selectedData?.phase === "loading"}
@@ -1172,40 +1186,9 @@ function Department({
                 )}
               </details>
             )}
-            </PatientHero>            {periodBar}
-            <div className="view-switch" aria-label="Вид назначений">
-              <button
-                className={mode === "feed" ? "active" : ""}
-                aria-pressed={mode === "feed"}
-                onClick={() => setMode("feed")}
-              >
-                Лента
-              </button>
-              <button
-                className={mode === "grid" ? "active" : ""}
-                aria-pressed={mode === "grid"}
-                onClick={() => setMode("grid")}
-              >
-                Сетка
-              </button>
-            </div>
-            {(mode === "feed" || !period || !(selectedData?.hasData || selectedData?.phase === "ready")) && (
-              <details className="test3-category-menu"><summary>{FILTERS.find(([value]) => value === category)?.[1] || "Категории"} ▾</summary>{filters}</details>
-            )}
-            {mode === "feed" && viewFilter}
-            {source.prescriptions && (
-              <button
-                className="secondary small"
-                disabled={!writeEnabled || !selectedData?.hasData || !!editing}
-                onClick={() => {
-                  dischargingRef.current = true;
-                  setPrescriptionEdit({ patient: selected, action: "create" });
-                  setWriteNotice("");
-                }}
-              >
-                + Назначение
-              </button>
-            )}
+            </PatientHero>
+            {periodBar}
+            {(!selectedData?.hasData && selectedData?.phase !== "ready" || !period && mode === "grid") && categoryMenu()}
             <DataState
               data={selectedData}
               onRetry={() => void store.request(selected.cardId, true)}
@@ -1213,15 +1196,12 @@ function Department({
             {selectedData &&
               (selectedData.hasData || selectedData.phase === "ready") && (
                 <>
-                  <p className="data-received">
-                    Получено{" "}
-                    {selectedData.receivedAt
-                      ? formatStamp(selectedData.receivedAt, zone)
-                      : "в локальном демо"}
-                  </p>
                   {mode === "feed" ? (
                     <WorkBoard
                       individual
+                      view={patientTime}
+                      setView={setPatientTime}
+                      renderFilters={categoryMenu}
                       patients={individualPatients}
                       snapshot={snapshot}
                       period={period}
@@ -1264,32 +1244,26 @@ function Department({
           </>
         ) : (
           <>
-            <div className="page-title compact-title general-feed-heading">
-              <h1>Общая лента</h1>
-              <button type="button" className="patient-refresh feed-refresh" aria-label={refreshingAll ? "Обновление общей ленты" : "Обновить общую ленту"} title="Обновить общую ленту" aria-busy={refreshingAll} disabled={pending || refreshingAll || !departmentId} onClick={() => void refreshDepartment()}>{refreshingAll ? "…" : "↻"}</button>
-              <details className="feed-extra" ref={feedMenu}>
-                <summary aria-label="Дополнительные фильтры"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M8 4v6m8 4v6"/></svg></summary>
-                <div className="feed-extra-panel" onClick={(event) => {
-                  const target = event.target;
-                  if (target instanceof Element && target.closest(".category-tabs button, .work-view-filter button")) {
-                    if (feedMenu.current) feedMenu.current.open = false;
-                  }
-                }}>
-                  <p className="micro">{branch?.name} · {branch?.departments.find(d => d.id === departmentId)?.name}</p>
-                  {filters}
-                  {viewFilter}
-                  <button className="secondary small" disabled={pending || refreshingAll || !departmentId} onClick={() => void refreshDepartment()}>Обновить</button>
-                </div>
-              </details>
+            <div className="general-feed-heading">
+              <h1><WardIcon name="patients" size={24}/>Общая лента</h1>
+              <span className="ward-sync" role="status" data-stale={!lastSuccess || !complete || errors > 0 || refreshingAll}>
+                {source.demo ? "Демо · " : ""}{refreshingAll ? "Обновление…" : lastSuccess ? formatTime(lastSuccess, zone) : "Загрузка…"}
+              </span>
+              <WardMenu className="ward-controls" label="Режим ленты и обновление" title="⋯">
+                <p className="micro">{branch?.name} · {branch?.departments.find(d => d.id === departmentId)?.name}</p>
+                {source.demo && <p className="micro">ДЕМО · Вымышленные данные · без запросов к API</p>}
+                {viewFilter}
+                <p className="refresh-status">
+                  {lastSuccess ? `Успешное обновление: ${formatStamp(lastSuccess, zone)}` : "Получение данных…"}
+                  {autoRefresh ? " · авто 60 с" : ""}
+                </p>
+                <button type="button" className="secondary feed-refresh" aria-label="Обновить общую ленту"
+                  aria-busy={refreshingAll} disabled={pending || refreshingAll || !departmentId}
+                  onClick={() => void refreshDepartment()}>Обновить</button>
+              </WardMenu>
             </div>
-            <div className="general-period">{periodBar}</div>
-            <p className="refresh-status" role="status">
-              {refreshingAll ? "Обновление… " : ""}
-              {lastSuccess
-                ? `Успешное обновление: ${formatTime(lastSuccess, zone)}`
-                : "Получение данных…"}
-              {autoRefresh ? " · авто 60 с" : ""}
-            </p>
+            {periodBar}
+            {!active.length && generalFilters()}
             {patientsError && (
               <p className="schedule-alert" role="status">
                 Список пациентов не обновлён. Отображаются ранее полученные
@@ -1323,6 +1297,25 @@ function Department({
             {active.length > 0 && (
               <WorkBoard
                 compact
+                view={departmentTime}
+                setView={setDepartmentTime}
+                renderFilters={generalFilters}
+                summary={period && (
+                  <HourlyOverview
+                    open={overviewOpen}
+                    onToggle={setOverviewOpen}
+                    patients={active}
+                    schedules={patientSchedules}
+                    snapshot={snapshot}
+                    period={period}
+                    zone={zone}
+                    now={now}
+                    onPatient={(p) => {
+                      openPatient(p);
+                      setMode("grid");
+                    }}
+                  />
+                )}
                 patients={active}
                 snapshot={snapshot}
                 period={period}
@@ -1338,22 +1331,7 @@ function Department({
                 onRetry={(card) => void store.request(card, true)}
               />
             )}
-            {period && active.length > 0 && (
-              <HourlyOverview
-                open={overviewOpen}
-                onToggle={setOverviewOpen}
-                patients={active}
-                schedules={patientSchedules}
-                snapshot={snapshot}
-                period={period}
-                zone={zone}
-                now={now}
-                onPatient={(p) => {
-                  openPatient(p);
-                  setMode("grid");
-                }}
-              />
-            )}
+
           </>
         )}
         {tab !== "settings" && tab !== "archive" && patientsLoading && (
@@ -1378,34 +1356,20 @@ function Department({
             </p>
           )}
       </main>
-      <nav className="bottom-nav" aria-label="Основная навигация">
-        {(
-          [
-            ["patients", "Пациенты", "👥"],
-            ["general", "Общая лента", "≡"],
-            ["archive", "Архив", "▣"],
-            ["settings", "Настройки", "⚙"],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            className={tab === value ? "active" : ""}
-            aria-current={tab === value ? "page" : undefined}
-            onClick={() => changeTab(value)}
-          >
-            <span aria-hidden="true" className="nav-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{value === "patients" ? <><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v1"/></> : value === "general" ? <><path d="M9 5h12M9 12h12M9 19h12"/><circle cx="4" cy="5" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="19" r="1"/></> : value === "archive" ? <><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></> : <><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 3.1a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5 11a7 7 0 0 0 0 2l-1.9 1.5 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 3.1h5l.3-3.1a7 7 0 0 0 1.7-1l2.4 1 2-3.4L19 13a7 7 0 0 0 0-1Z"/></>}</svg></span>
-            {label}
-            {value === "settings" && warningCount > 0 && (
-              <small
-                className="nav-warning"
-                aria-label={`Предупреждений: ${warningCount}`}
-              >
-                !
-              </small>
-            )}
-          </button>
-        ))}
-      </nav>
+      <WardNavigation tab={tab} onTab={changeTab} warnings={warningCount}
+        cardView={cardOpen ? mode === "grid" ? "grid" : history ? "history" : "feed" : null}
+        onView={view => {
+          setMode(view === "grid" ? "grid" : "feed");
+          setHistory(view === "history");
+        }}
+        canAdd={!!source.prescriptions && writeEnabled && !!selectedData?.hasData && !editing}
+        onAdd={() => {
+          if (!selected || !source.prescriptions) return;
+          dischargingRef.current = true;
+          setPrescriptionEdit({ patient: selected, action: "create" });
+          setWriteNotice("");
+        }}
+      />
       {photoPatient && (
         <PatientPhotoDialog
           patient={photoPatient}

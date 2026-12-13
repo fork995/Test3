@@ -437,6 +437,7 @@ it.each([false, true])("inherits the color for a next-hour mark from the individ
   await login();
   await nav("Пациенты");
   await click(container.querySelector(".patient-card")!);
+  await click(container.querySelector(".ward-next")!);
   const next = container.querySelector(".individual-workspace .next-block")!;
   if (!next.querySelector(".work-item"))
     await click(next.querySelector(".work-patient-toggle")!);

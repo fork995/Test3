@@ -255,7 +255,7 @@ it.each(Object.keys(FINISH_LABELS) as FinishResult[])(
     });
     await openPatient();
     await click(button("Завершить лечение"));
-    expect(button("Далее").disabled).toBe(true);
+    expect(button("Далее", container.querySelector(".discharge-dialog")!).disabled).toBe(true);
     await select("Результат завершения", result);
     await submit(".discharge-dialog");
     expect(

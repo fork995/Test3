@@ -20,6 +20,7 @@ import { clinicalParameters } from "./clinical";
 import { cellRevisions, cellFill } from "./cellAppearance";
 import { classifySchedule } from "./hourlySummary";
 import { HOUR, hours, formatTime, formatDate } from "./time";
+import "./gridLayout.css";
 export interface Selection {
   index: IndexedChain;
   patient?: import("./model").Patient;
@@ -263,7 +264,7 @@ const GridRow = memo(function GridRow({
             title={parameters || index.chain.name}
             aria-label={`${index.chain.name}${parameters ? ` · ${parameters}` : ""}, ${formatTime(at, zone)}: ${description}`}
           >
-            <span className="cell-status" aria-hidden="true">
+            <span className="cell-status" aria-hidden="true" data-sign={slot?.sign}>
               {entries.length
                 ? entries.length > 1
                   ? entries.length
@@ -409,7 +410,7 @@ export function Grid({
   const fromColumn = Math.max(0, viewport.column - 2),
     toColumn = Math.min(ticks.length, viewport.column + viewport.columns);
   return (
-    <div className={`grid-frame${expanded ? " grid-frame-expanded" : ""}`}>
+    <div className={`grid-frame${controls ? " live-grid" : ""}${expanded ? " grid-frame-expanded" : ""}`}>
       <div className="grid-toolbar">
         <span className="test3-grid-context">
           {patient ? (
@@ -419,22 +420,37 @@ export function Grid({
             </>
           ) : formatDate(start, zone) + " · " + zone}
         </span>
-        <button type="button" className="grid-expand" aria-label={expanded ? "Свернуть сетку" : "Расширить сетку"} onClick={() => setExpanded((v) => !v)}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{expanded ? <path d="M4 9h5V4M20 15h-5v5M9 9 3 3M15 15l6 6"/> : <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>}</svg></button>
+        {controls && ticks.length > 0 && (
+          <GridFilters
+            ticks={ticks}
+            now={now}
+            zone={zone}
+            controls={controls}
+            category={category ?? "ALL"}
+            firstColumn={viewport.column}
+            visibleColumns={Math.max(1, viewport.columns - EXTRA_COLUMNS)}
+            onJump={(column) => {
+              if (container.current) container.current.scrollLeft = column * GRID_HOUR;
+            }}
+          />
+        )}
+        <button
+          type="button"
+          className="grid-expand"
+          aria-label={expanded ? "Свернуть сетку" : "Расширить сетку"}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {expanded ? (
+              <path d="M4 9h5V4M20 15h-5v5M9 9 3 3M15 15l6 6"/>
+            ) : controls ? (
+              <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/>
+            ) : (
+              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
+            )}
+          </svg>
+        </button>
       </div>
-      {controls && ticks.length > 0 && (
-        <GridFilters
-          ticks={ticks}
-          now={now}
-          zone={zone}
-          controls={controls}
-          category={category ?? "ALL"}
-          firstColumn={viewport.column}
-          visibleColumns={Math.max(1, viewport.columns - EXTRA_COLUMNS)}
-          onJump={(column) => {
-            if (container.current) container.current.scrollLeft = column * GRID_HOUR;
-          }}
-        />
-      )}
     <div
       ref={container}
       className="grid-scroll"

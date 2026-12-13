@@ -314,7 +314,7 @@ for (const type of ['MONITORING','ACTIVITY','SOLUTION','MEDICATION','PROCEDURE',
  }
  await click(button('Создать назначение'));expect(box.querySelector('.prescription-dialog')).toBeNull();
  expect(box.querySelector('.individual-workspace')?.textContent).toContain('ДЕМО новое '+type);
- await click(button('Общая лента',box.querySelector('.bottom-nav')!));
+ await click(button('Отделение',box.querySelector('.bottom-nav')!));
  const toggle=box.querySelector('.current-block .compact-feed-patient-toggle')!;expect(toggle).toBeTruthy();await click(toggle);
  expect(box.querySelector('.current-block')?.textContent).toContain('ДЕМО новое '+type);
  expect(server.calls.filter(c=>c.method==='POST')).toHaveLength(1);

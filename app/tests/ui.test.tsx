@@ -130,6 +130,56 @@ it("groups current feed by patient with collapsed photo rows and opens a prescri
   await click(item!);
   expect(container.querySelector("dialog[open]")).not.toBeNull();
 });
+it("keeps the selected hour and patient context across card tabs and back to the department", async () => {
+  await openDemo();
+  const active = () => container.querySelector(".bottom-nav [aria-current=page]")?.textContent;
+  expect(active()).toBe("Общая лента");
+  await click(container.querySelector(".ward-next")!);
+  await click(container.querySelector(".next-block .compact-feed-patient-toggle")!);
+  const photo = container.querySelector(".next-block .patient-photo img")?.getAttribute("src");
+  expect(photo).toBeTruthy();
+  await click(container.querySelector(".next-block .work-card-link")!);
+  expect(active()).toBe("Лента");
+  expect(container.querySelector(".patient-hero-photo img")?.getAttribute("src")).toBe(photo);
+  expect(container.querySelector(".ward-next")?.getAttribute("aria-pressed")).toBe("true");
+  expect(container.querySelector(".ward-create")).not.toBeNull();
+  const picker = container.querySelector<HTMLSelectElement>(".ward-picker select")!;
+  const choice = [...picker.options].find(option => option.textContent?.startsWith("15:00"))!;
+  await changeSelect(picker, choice.value);
+  expect(container.querySelector(".work-group-heading")?.textContent).toContain("15:00");
+  await nav("Сетка");
+  expect(active()).toBe("Сетка");
+  expect(container.querySelector(".live-grid .grid-scroll")).not.toBeNull();
+  expect(container.querySelector(".bottom-nav .ward-create")).not.toBeNull();
+  await nav("История");
+  expect(active()).toBe("История");
+  expect(container.querySelector(".work-history .time-toggle")?.getAttribute("aria-expanded")).toBe("true");
+  expect(container.querySelector(".work-history .work-item")).not.toBeNull();
+  await nav("Лента");
+  expect(container.querySelector<HTMLSelectElement>(".ward-picker select")?.value).toBe(choice.value);
+  await nav("Отделение");
+  expect(active()).toBe("Общая лента");
+  expect(container.querySelector(".ward-create")).toBeNull();
+  expect(container.querySelector(".next-block .compact-feed-patient-toggle")?.getAttribute("aria-expanded")).toBe("true");
+  expect(fetch).not.toHaveBeenCalled();
+});
+it("keeps the selected shift, resets the missed-only filter on return to now, and offers one later filter", async () => {
+  await openDemo();
+  const day = container.querySelector(".ward-days summary")!.textContent;
+  const menu = container.querySelector<HTMLDetailsElement>(".ward-category")!;
+  menu.open = true;
+  await click(button("Пропущенные", menu));
+  expect(menu.open).toBe(false);
+  expect(container.querySelector(".ward-past")?.getAttribute("aria-pressed")).toBe("true");
+  await click(container.querySelector(".ward-now")!);
+  expect(container.querySelector(".ward-reset")).toBeNull();
+  await click(container.querySelector(".current-block .work-card-link")!);
+  await changeSelect(container.querySelector<HTMLSelectElement>(".ward-picker select")!, "later");
+  expect(container.querySelectorAll(".ward-category")).toHaveLength(1);
+  expect(container.querySelectorAll(".later-block .work-group-heading").length).toBeGreaterThan(1);
+  expect(container.querySelector(".ward-days summary")?.textContent).toBe(day);
+  expect(fetch).not.toHaveBeenCalled();
+});
 it("photo navigation preserves the expanded patient after returning to the general feed", async () => {
   await openDemo(); await nav("Общая лента");
   const group = container.querySelector(".current-block .compact-feed-patient")!;
@@ -140,7 +190,7 @@ it("photo navigation preserves the expanded patient after returning to the gener
   const title = container.querySelector(".compact-day")!.textContent;
   await click(group.querySelector(".compact-feed-patient-photo")!);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  await nav("Общая лента");
+  await nav("Отделение");
   expect(container.querySelector(".compact-day")!.textContent).toBe(title);
   expect(container.querySelector(".current-block .compact-feed-patient-toggle")?.getAttribute("aria-expanded")).toBe("true");
   expect(container.querySelector(".current-block .work-item")).not.toBeNull();
@@ -159,10 +209,13 @@ it.each(["current", "next", "overdue", "later"] as const)("photo opens the corre
     return Response.json(url.endsWith("/branches") ? branches : url.endsWith("/patients") ? patients : records);
   }));
   await connect();
-  let scope: Element;
-  if (bucket === "overdue") { scope = container.querySelector(".past-block")!; await click(scope.querySelector(".time-toggle")!); }
-  else if (bucket === "later") { scope = container.querySelector(".later-block")!; await click(scope.querySelector(".time-toggle")!); }
-  else scope = container.querySelector(bucket === "current" ? ".current-block" : ".next-block")!;
+  async function showBucket() {
+    if (bucket === "overdue") await click(container.querySelector(".ward-past")!);
+    if (bucket === "next") await click(container.querySelector(".ward-next")!);
+    if (bucket === "later") await changeSelect(container.querySelector<HTMLSelectElement>(".ward-picker select")!, "later");
+    return container.querySelector(`.${bucket === "overdue" ? "past" : bucket}-block`)!;
+  }
+  const scope = await showBucket();
   const groups = [...scope.querySelectorAll(".compact-feed-patient")];
   expect(groups).toHaveLength(2);
   const second = groups[1];
@@ -178,11 +231,9 @@ it.each(["current", "next", "overdue", "later"] as const)("photo opens the corre
   await click(button("Сетка", container.querySelector(".view-switch")!));
   expect(container.querySelector(".grid-body")?.textContent).toContain("карта 2");
   expect(calls).toHaveLength(before);
-  await nav("Общая лента");
+  await nav("Отделение");
   expect(container.querySelector(".general-feed-heading h1")?.textContent).toBe("Общая лента");
-  if (bucket === "overdue") await click(container.querySelector(".past-block .time-toggle")!);
-  if (bucket === "later") await click(container.querySelector(".later-block .time-toggle")!);
-  const returnedScope = container.querySelector(bucket === "overdue" ? ".past-block" : bucket === "later" ? ".later-block" : bucket === "next" ? ".next-block" : ".current-block")!;
+  const returnedScope = await showBucket();
   const returnedToggle = returnedScope.querySelectorAll(".compact-feed-patient-toggle")[1];
   await click(returnedToggle);
   expect(returnedToggle.getAttribute("aria-expanded")).toBe("true");
@@ -298,6 +349,7 @@ it("missing revision color does not filter current or next-hour schedules", asyn
   expect(current.querySelector(".work-item")?.textContent).toContain(
     "Synthetic without color",
   );
+  await click(container.querySelector(".ward-next")!);
   expect(
     container.querySelector(".next-block .compact-feed-patient-toggle"),
   ).not.toBeNull();
@@ -328,6 +380,7 @@ it("at 10:31 the API worklist shows hourly current 10:00 and next 11:00 without 
   expect(current.querySelector(".work-item")?.textContent).toContain(
     "Запланировано, без отметки",
   );
+  await click(container.querySelector(".ward-next")!);
   await click(container.querySelector(".next-block .compact-feed-patient-toggle")!);
   expect(
     container.querySelector(".next-block .work-item time")?.textContent,
@@ -360,6 +413,7 @@ it("zero with an exact mark is done, has no repeated work, and preserves history
   expect(
     container.querySelector(".current-block .compact-feed-patient-toggle"),
   ).toBeNull();
+  await click(container.querySelector(".ward-next")!);
   expect(
     container.querySelector(".next-block .compact-feed-patient-toggle"),
   ).toBeNull();
@@ -393,8 +447,9 @@ it("zero with an exact mark is done, has no repeated work, and preserves history
 it("opens a compact time-first worklist with collapsed patient rows and honest incomplete warning", async () => {
   const calls = realMock();
   await connect();
+  expect(container.querySelector(".ward-now")?.getAttribute("aria-pressed")).toBe("true");
   expect(container.querySelector(".current-block h2")?.textContent).toContain(
-    "Сейчас · 08:00",
+    "08:00",
   );
   expect(
     container.querySelectorAll(".current-block .compact-feed-patient-toggle"),
@@ -431,6 +486,7 @@ it("shows exact next-hour time, dose, route, concentration, instruction and solu
     /weightKg|viewMode|parentId|4.2|Ожидает|единицы не указаны/,
   );
   expect(patient.textContent).toContain("15 мл/ч");
+  await click(container.querySelector(".ward-next")!);
   await click(container.querySelector(".next-block .compact-feed-patient-toggle")!);
   expect(
     container.querySelector(".next-block .work-item")?.textContent,
@@ -469,6 +525,7 @@ it("global category filters apply to every patient's current and next-hour group
   expect(
     container.querySelector(".current-block .work-item")?.textContent,
   ).not.toContain("5 мг");
+  await click(container.querySelector(".ward-next")!);
   expect(
     container.querySelector(".next-block .compact-feed-patient-toggle"),
   ).toBeNull();
@@ -816,7 +873,7 @@ it("loaded medical records are reused through all view/tab switches and scrollin
     scroll.dispatchEvent(new Event("scroll", { bubbles: true }));
   });
   await click(button("Лента", container.querySelector(".view-switch")!));
-  await nav("Общая лента");
+  await nav("Отделение");
   await nav("Настройки");
   await nav("Общая лента");
   expect(calls).toHaveLength(4);
@@ -1115,6 +1172,7 @@ it("rounded zero-window assignment moves from next hour to done and the patient 
   ];
   const calls = realMock(raw);
   await connect();
+  await click(container.querySelector(".ward-next")!);
   const next = container.querySelector(".next-block")!;
   await click(next.querySelector(".compact-feed-patient-toggle")!);
   expect(next.querySelector(".work-item time")?.textContent).toBe("11:00");
@@ -1130,6 +1188,7 @@ it("rounded zero-window assignment moves from next hour to done and the patient 
   expect(counters.querySelector('[data-status="planned"]')).not.toBeNull();
   await nav("Общая лента");
   expect(calls.length).toBe(beforeNavigation);
+  await click(container.querySelector(".ward-next")!);
   raw[0].elements[0].results = [
     { id: "mark", hour: T(18, 11), status: "NOT_EXECUTED" },
   ];
@@ -1173,6 +1232,7 @@ it("inactive editions do not trigger clarification; their stored data remain ins
   expect(
     container.querySelector(".current-block .compact-feed-patient-toggle"),
   ).toBeNull();
+  await click(container.querySelector(".ward-next")!);
   expect(
     container.querySelector(".next-block .compact-feed-patient-toggle"),
   ).toBeNull();
@@ -1180,7 +1240,7 @@ it("inactive editions do not trigger clarification; their stored data remain ins
     container.querySelector(".schedule-clarification .work-patient-toggle"),
   ).toBeNull();
   expect(
-    container.querySelector(".later-block .time-toggle")?.textContent,
+    container.querySelector(".ward-picker option[value=later]")?.textContent,
   ).toContain("0");
   await nav("Пациенты");
   const counters = container.querySelector('[aria-label="Почасовая сводка"]')!;
@@ -1263,12 +1323,13 @@ it.each([undefined, null])(
     await click(container.querySelector('[aria-label="Закрыть детали"]')!);
     await click(button("Требуют ·", container.querySelector(".compact-feed-filters")!));
     expect(container.querySelector(".current-block .compact-feed-patient-toggle")).toBeNull();
+    await click(container.querySelector(".ward-next")!);
     expect(container.querySelector(".next-block .compact-feed-patient-toggle")).toBeNull();
     expect(
       container.querySelector(".schedule-clarification .work-patient-toggle"),
     ).toBeNull();
     expect(
-      container.querySelector(".later-block .time-toggle")?.textContent,
+      container.querySelector(".ward-picker option[value=later]")?.textContent,
     ).toContain("0");
     await click(
       button("История отметок", container.querySelector(".work-view-filter")!),
@@ -1359,6 +1420,7 @@ it("structured mg/kg yields the same dose/volume in both feeds and details; diag
   expect(dialog.textContent).not.toContain("parentId");
   expect(dialog.textContent).not.toContain("dates.periodicity");
   await click(container.querySelector('[aria-label="Закрыть детали"]')!);
+  await nav("Отделение");
   await nav("Настройки");
   await click(
     container.querySelector('[aria-label="Технические детали назначений"]')!,
