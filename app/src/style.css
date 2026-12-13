@@ -1204,12 +1204,6 @@ a {
   color: #e9f8e9;
   font-weight: 600;
 }
-.grid-legend {
-  font-size: 10px;
-  color: #aac0b5;
-  display: block;
-  margin-bottom: 7px;
-}
 .chain-name {
   font-size: 13px;
   -webkit-line-clamp: 2;
@@ -2766,7 +2760,7 @@ input:not([type=checkbox]):not([type=radio]), select, textarea { background:var(
 .read-badge, .count-badge, .view-switch, .feed-extra-panel .work-view-filter { background:var(--warm-secondary); border-color:var(--warm-border); color:var(--warm-muted); }
 .patient-photo-edit { background:var(--warm-surface); border-color:var(--warm-card); color:var(--warm-text); }
 .patient-card-menu { background:#302925d9; color:var(--warm-text); }
-.grid-legend, .data-received, .chevron, .work-empty { color:var(--warm-muted); }
+.data-received, .chevron, .work-empty { color:var(--warm-muted); }
 .sheet-handle { background:#88776e; }
 .bottom-sheet dt, .bottom-sheet dd, .sheet-header .eyebrow { color:var(--warm-muted); }
 .bottom-sheet dd { color:var(--warm-text); }

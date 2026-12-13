@@ -1,5 +1,5 @@
 /* Let the live grid use the space left by the patient's photo, period and navigation.
-   The table itself scrolls, so both controls and the legend stay outside it. */
+   Only the table scrolls. Its toolbar stays within reach. */
 .test3-patient:has(> .live-grid) {
   display: flex;
   flex-direction: column;
@@ -25,43 +25,143 @@
   min-height: 0;
 }
 
-/* The regular view already has the full patient photo and identification.
-   Bring back the identity line when a separate full-screen grid covers them. */
-.test3-patient .live-grid:not(.grid-frame-expanded) .test3-grid-context {
-  display: none;
-}
+/* Keep the patient's identity and controls in a single toolbar. The normal
+   view already shows the patient's name and weight over the photo. */
 .test3-patient .live-grid .grid-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px;
-  gap: 0 8px;
-  padding: 4px var(--ward-gutter, 12px);
+  position: static;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 6px;
+  min-height: 44px;
+  height: auto;
+  margin: 0;
+  padding: 0 6px 0 12px;
   border-top: 1px solid var(--warm-border);
 }
+.live-grid:not(.grid-frame-expanded) .test3-grid-context { display: none; }
+.live-grid .test3-grid-context {
+  flex: 1 1 0;
+  min-width: 100px;
+  font-size: 12px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.live-grid .test3-grid-context strong {
+  display: block;
+  font-size: 14px;
+  color: var(--warm-text);
+}
 .test3-patient .live-grid .grid-expand {
-  grid-area: 1 / 2;
-  background: var(--warm-secondary);
+  flex: 0 0 44px;
+  background: transparent;
   color: var(--warm-text);
   border: none;
   box-shadow: none;
 }
-.test3-patient .live-grid .grid-filters {
-  margin: 0;
+.live-grid .grid-filters {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   min-width: 0;
-  padding-inline: 0;
+  gap: 6px;
 }
-.test3-patient .live-grid.grid-frame-expanded .grid-filters {
-  grid-column: 1 / -1;
-  grid-row: 2;
+.live-grid:not(.grid-frame-expanded) .grid-filters { flex: 1; }
+.live-grid .grid-filters label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  gap: 5px;
+  overflow: hidden;
+  color: var(--warm-text);
+  line-height: 1.15;
+  font-size: 14px;
 }
-.test3-patient .live-grid .grid-category-filter {
+.live-grid .grid-filters label:focus-within {
+  outline: 2px solid var(--warm-accent);
+  outline-offset: -2px;
+}
+/* Use the native pickers, while letting the visible date and hour stack on phones. */
+.live-grid .grid-filters select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  font-size: 16px;
+  cursor: pointer;
+}
+.live-grid .grid-hour-filter { flex: none; padding-inline: 3px 7px; }
+.live-grid .grid-hour-filter::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+  pointer-events: none;
+}
+.grid-stamp {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.grid-stamp small { font-size: inherit; }
+.grid-stamp small::after { content: " ·"; }
+.live-grid .grid-category-filter {
+  padding: 0 5px;
   margin-inline: auto;
 }
-.test3-patient .live-grid .grid-filters.filtered .grid-category-filter,
-.test3-patient .live-grid .grid-filters.filtered .grid-category-filter select {
-  color: var(--warm-accent);
+.live-grid .grid-category-filter svg { flex: none; }
+.live-grid .grid-category-filter span {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.test3-patient .live-grid .grid-filters.filtered select option {
+.live-grid .grid-filters.filtered .grid-category-filter { color: var(--warm-accent); }
+.live-grid .grid-filters button {
+  flex: none;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 22px;
   color: var(--warm-text);
+}
+.test3-patient .live-grid .grid-head > div { line-height: 1.1; }
+.test3-patient .live-grid .grid-head small { line-height: 1.1; }
+@media (max-width: 539px) {
+  .live-grid.grid-frame-expanded .grid-stamp,
+  .live-grid .grid-filters.filtered .grid-stamp {
+    flex-direction: column-reverse;
+    gap: 1px;
+  }
+  .live-grid.grid-frame-expanded .grid-stamp small,
+  .live-grid .grid-filters.filtered .grid-stamp small {
+    color: var(--warm-muted);
+    font-size: 11px;
+  }
+  .live-grid.grid-frame-expanded .grid-stamp small::after,
+  .live-grid .grid-filters.filtered .grid-stamp small::after { content: none; }
+  .live-grid.grid-frame-expanded .grid-filters.filtered .grid-category-filter svg { display: none; }
+  .live-grid.grid-frame-expanded .grid-filters.filtered .grid-category-filter { padding: 0; font-size: 13px; }
+  .live-grid .grid-filters { gap: 3px; }
+}
+@media (max-width: 374px) {
+  .test3-patient .live-grid .grid-toolbar { column-gap: 2px; padding-inline: 8px 2px; }
+  .live-grid .test3-grid-context strong { font-size: 13px; }
 }
 .test3-patient .live-grid .grid-head small,
 .test3-patient .live-grid .hour-cell:not(.done,.missed,.unknown) .cell-status {
@@ -75,51 +175,4 @@
 }
 .test3-patient .live-grid .grid-head .current small {
   color: inherit;
-}
-.test3-patient .live-grid .grid-legend {
-  padding: 6px var(--ward-gutter, 12px);
-  gap: 2px 12px;
-  font-size: 12px;
-}
-@media (min-width: 381px) and (max-width: 435px) {
-  .test3-patient .live-grid .grid-filters.filtered .grid-category-filter svg {
-    display: none;
-  }
-}
-@media (max-width: 380px) {
-  .test3-patient .live-grid .grid-filters.filtered {
-    display: grid;
-    grid-template-columns: 1fr 44px;
-    gap: 0;
-  }
-  .test3-patient .live-grid .grid-filters.filtered .grid-hour-filter {
-    grid-column: 1 / -1;
-    width: fit-content;
-  }
-  .test3-patient .live-grid .grid-filters.filtered .grid-hour-filter::after {
-    right: 6px;
-    left: auto;
-  }
-  .test3-patient .live-grid .grid-filters.filtered .grid-category-filter {
-    margin: 0;
-  }
-}
-@media (max-height: 450px) {
-  .test3-patient .live-grid .grid-legend {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-  }
-}
-/* A landscape phone has room for the name alongside the controls even when
-   the photo has scrolled out of view. Leave more height for assignments. */
-@media (min-width: 660px) and (max-height: 450px) {
-  .test3-patient .live-grid.grid-frame-expanded .grid-toolbar {
-    grid-template-columns: minmax(0, 1fr) minmax(336px, 1fr) 44px;
-  }
-  .test3-patient .live-grid.grid-frame-expanded .grid-filters {
-    grid-area: 1 / 2;
-  }
-  .test3-patient .live-grid.grid-frame-expanded .grid-expand {
-    grid-column: 3;
-  }
 }

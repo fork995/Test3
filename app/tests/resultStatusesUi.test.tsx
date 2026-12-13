@@ -474,16 +474,19 @@ it("opens each recorded minute and paint separately when an hour has multiple ma
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("expanded controls keep the zone, shift date, minutes, category reset and legend accessible", async () => {
+it("compact grid keeps patient identity, time and filters without reserving space for a legend", async () => {
   const start = at + 13.5 * H;
   const props = {
     indexes: indexChains(normalizeChains([rawChain(undefined, 1)])),
     controls: gridControls, start, end: start + 4 * H, zone, now: start, onSelect: vi.fn(),
   };
   await act(async () => root.render(<Grid {...props} category="ALL" />));
+  expect(box.querySelector(".grid-legend")).toBeNull();
   await click(box.querySelector(".grid-expand")!);
-  expect(box.querySelector(".grid-frame-expanded .grid-legend")?.textContent).toContain("по необходимости");
+  expect(box.querySelector(".grid-frame-expanded .grid-legend")).toBeNull();
+  expect(box.querySelector(".grid-stamp b")?.textContent).toBe("23:30");
   expect(box.querySelector(".test3-grid-context")?.textContent).toContain("Демо · А-03");
+  expect(box.querySelector(".test3-grid-context")?.textContent).toContain("Кошка · 4,2 кг");
   expect(box.querySelector(".name-head")?.textContent).toContain("МСК");
   const heads = box.querySelectorAll(".grid-head b");
   expect(heads[0].textContent).toBe("23:30");
@@ -497,10 +500,13 @@ it("expanded controls keep the zone, shift date, minutes, category reset and leg
     });
   }
   await choose(hour, "1");
+  expect(box.querySelector(".grid-stamp b")?.textContent).toBe("00:30");
+  expect(box.querySelector(".grid-stamp small")?.textContent).toBe("20 окт");
   expect(box.querySelector(".grid-scroll")!.scrollLeft).toBe(GRID_HOUR);
   await choose(category, "NURSING");
   expect(gridControls.onCategoryChange).toHaveBeenCalledWith("NURSING");
   await act(async () => root.render(<Grid {...props} category="NURSING" />));
+  expect(box.querySelector(".grid-category-filter span")?.textContent).toBe("Уход");
   await click(box.querySelector('.grid-frame-expanded [aria-label="Сбросить категорию"]')!);
   expect(gridControls.onCategoryChange).toHaveBeenLastCalledWith("ALL");
   expect(box.querySelector(".grid-scroll")!.scrollLeft).toBe(GRID_HOUR);

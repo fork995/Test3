@@ -54,20 +54,6 @@ function emptySlot(index: IndexedChain, revisions: Revision[], at: number) {
     : { sign: "○", label: "Без отметки" };
 }
 
-function GridLegend() {
-  return (
-    <div className="grid-legend" role="group" aria-label="Обозначения в сетке">
-      <span><b>○</b> без отметки</span>
-      <span><b>✓</b> выполнено</span>
-      <span><b>×</b> не выполнено</span>
-      <span><b>?</b> уточнить</span>
-      <span><b>ПН</b> по необходимости</span>
-      <span><b>—</b> нет задачи</span>
-      <span>Число — несколько записей</span>
-    </div>
-  );
-}
-
 function GridFilters({
   ticks, zone, now, category, controls, onJump, firstColumn, visibleColumns,
 }: {
@@ -80,17 +66,24 @@ function GridFilters({
   firstColumn: number;
   visibleColumns: number;
 }) {
-  const labels = useMemo(() => ticks.map((at) =>
-    formatDate(at, zone).slice(0, 6) + " · " + formatTime(at, zone)
-  ), [ticks, zone]);
+  const labels = useMemo(() => ticks.map(at => ({
+    date: formatDate(at, zone).slice(0, 6),
+    time: formatTime(at, zone),
+  })), [ticks, zone]);
   const [chosen, setChosen] = useState<number>();
   const current = ticks.findIndex((at) => now >= at && now < at + HOUR);
   const focus = chosen ?? current;
   const selected = focus >= firstColumn && focus < firstColumn + visibleColumns
     ? focus : firstColumn;
+  const stamp = labels[selected] ?? labels[0];
+  const categoryLabel = category === "ALL" ? "Все" :
+    controls.categories.find(([value]) => value === category)?.[1] ?? category;
   return (
     <div className={category === "ALL" ? "grid-filters" : "grid-filters filtered"}>
       <label className="grid-hour-filter">
+        <span className="grid-stamp" aria-hidden="true">
+          <small>{stamp.date}</small><b>{stamp.time}</b>
+        </span>
         <select
           aria-label="Перейти к часу"
           value={selected}
@@ -100,14 +93,15 @@ function GridFilters({
             onJump(column);
           }}
         >
-          {labels.map((hour, i) => <option key={ticks[i]} value={i}>{hour}</option>)}
+          {labels.map(({ date, time }, i) => <option key={ticks[i]} value={i}>{date} · {time}</option>)}
         </select>
       </label>
-      <label className="grid-category-filter">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      <label className="grid-category-filter" title={categoryLabel}>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
           strokeWidth="2" strokeLinecap="round" aria-hidden="true">
           <path d="M3 6h18M6 12h12M9 18h6" />
         </svg>
+        <span aria-hidden="true">{categoryLabel}</span>
         <select
           aria-label="Категория назначений в сетке"
           value={category}
@@ -319,6 +313,7 @@ export function Grid({
   const [expanded, setExpanded] = useState(false);
   const initialHour = useRef(now);
   const patient = controls?.patient;
+  const headerHeight = controls ? 32 : GRID_HEADER;
   useEffect(() => {
     if (category === undefined) return;
     if (container.current) container.current.scrollTop = 0;
@@ -458,7 +453,7 @@ export function Grid({
       aria-label="Сетка результатов: прокрутка по часам и назначениям"
       onScroll={(e) => {
         const el = e.currentTarget;
-        const row = Math.max(0, Math.floor(el.scrollTop - GRID_HEADER)),
+        const row = Math.max(0, Math.floor(el.scrollTop - headerHeight)),
           count = Math.ceil(el.clientHeight / ROW) || 12,
           column = Math.max(0, Math.floor(el.scrollLeft / GRID_HOUR)),
           columns = Math.max(
@@ -489,7 +484,7 @@ export function Grid({
           } as CSSProperties
         }
       >
-        <div role="row" className="grid-head">
+        <div role="row" className="grid-head" style={{ height: headerHeight }}>
           <div role="columnheader" className="name-head">
             Назначение
             {controls && <small title={zone}>{zone === "Europe/Moscow" ? "МСК" : zone}</small>}
@@ -524,7 +519,6 @@ export function Grid({
         </div>
       </div>
     </div>
-      {controls && <GridLegend />}
     </div>
   );
 }
