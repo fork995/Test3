@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { CATEGORIES, normalizeChains } from "../src/model";
-import { createSessionApi } from "../src/session";
+import { fixtureWriteSession } from "./writeAccessFixture";
 import {
   draftProblem,
   makePrescription,
@@ -27,7 +27,7 @@ const draft = (type: PrescriptionDraft["type"]): PrescriptionDraft => ({
 for (const type of CATEGORIES)
   it(`creates ${type} in initially empty category and returns fresh server state`, async () => {
     const server = prescriptionServer(),
-      source = createSessionApi("SYNTHETIC_NOT_A_JWT", server.fetcher);
+      source = fixtureWriteSession("SYNTHETIC_NOT_A_JWT", server.fetcher);
     const patient = (await source.patients("b", "d"))[0];
     source.prescriptions!.setEnabled(true);
     const r = await source.prescriptions!.create(patient, draft(type));

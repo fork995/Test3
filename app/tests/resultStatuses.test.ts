@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createSessionApi } from "../src/session";
+import { fixtureWriteSession } from "./writeAccessFixture";
 import { type ResultTarget } from "../src/resultWriter";
 import { normalizeChains, indexChains } from "../src/model";
 import {
@@ -108,7 +108,7 @@ function server(status?: Status, periodicity: unknown = 1) {
       throw Error("Unknown mock request");
     },
   );
-  const source = createSessionApi("MOCK_NOT_A_TOKEN", fetcher);
+  const source = fixtureWriteSession("MOCK_NOT_A_TOKEN", fetcher);
   source.results!.setEnabled(true);
   async function load(): Promise<ResultTarget> {
     const [p] = await source.patients("b", "d", undefined, true),

@@ -2,7 +2,8 @@ import { it, expect } from "vitest";
 import viteConfig from "../vite.config";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-const root = new URL("../", import.meta.url).pathname;
+import { fileURLToPath } from "node:url";
+const root = fileURLToPath(new URL("../", import.meta.url));
 const files = readdirSync(join(root, "src")).filter((f) =>
   /\.(tsx?|css)$/.test(f),
 );
@@ -75,6 +76,7 @@ it("only allowlisted preferences and the minimal auth session can use persistent
           "entityApi.ts",
           "prescriptionApi.ts",
           "photoBackend.ts",
+          "writeAccess.ts",
         ].includes(f),
     )
     .map((f) => readFileSync(join(root, "src", f), "utf8"))
@@ -98,7 +100,9 @@ it("only allowlisted preferences and the minimal auth session can use persistent
     /"(?:POST|PUT|PATCH|DELETE)"|response\.(?:json|text)\(/,
   );
   expect(archive).toContain("/archive/medical-records");
-  expect(source.match(/fetchImpl\(/g)).toHaveLength(10);
+  const writeAccess = readFileSync(join(root, "src/writeAccess.ts"), "utf8");
+  expect(writeAccess).not.toContain("vetbackend.space");
+  expect(source.match(/fetchImpl\(/g)).toHaveLength(15);
   const photoBackend = readFileSync(join(root, "src/photoBackend.ts"), "utf8");
   expect(photoBackend).toContain("https://vetbackend.space/api/test/photo");
   expect(photoBackend).toContain("https://vetbackend.space/api/auth/session");
@@ -136,7 +140,9 @@ it("limits production resources to local assets and the CleverVet API", () => {
   const html = readFileSync(join(root, "index.html"), "utf8");
   expect(html).toContain("connect-src 'self' https://backend.clevervet.tech");
   expect(html).toContain("https://vetbackend.space/api/test/photo");
-  expect(html).toContain("https://vetbackend.space/api/auth/session");
+  expect(html).toContain("https://vetbackend.space/api/auth/session;");
+  expect(html).toContain("https://dev-l4aq9wjx.eu.auth0.com/.well-known/jwks.json");
+  expect(html).not.toContain("/api/test/write-access");
   expect(html).not.toContain("https://192.168.3.108:8443");
   expect(html).not.toMatch(/<script[^>]+src=["']https?:/);
   expect(html).not.toMatch(/<link[^>]+href=["']https?:/);
@@ -145,7 +151,8 @@ it("limits production resources to local assets and the CleverVet API", () => {
   );
   expect(source.replaceAll("https://vetbackend.space/api/test/photo", "")
     .replaceAll("https://vetbackend.space/api/auth/session", "")
-    .replaceAll("https://dev-l4aq9wjx.eu.auth0.com/", "")).not.toMatch(/https?:\/\/(?!backend\.clevervet\.tech)/);
+    .replaceAll("https://dev-l4aq9wjx.eu.auth0.com/", "")
+    .replaceAll("https://api.clevervet.tech", "")).not.toMatch(/https?:\/\/(?!backend\.clevervet\.tech)/);
 });
 it("uses relative Vite base for GitHub Pages and ships no env files", () => {
   expect(viteConfig.base).toBe("./");

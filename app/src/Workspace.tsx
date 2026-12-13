@@ -6,6 +6,7 @@ import { Archive } from "./Archive";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,6 +24,9 @@ import { Details } from "./Details";
 import { ResultEditor } from "./ResultEditor";
 import { DischargeDialog } from "./DischargeDialog";
 import { TransferDialog } from "./TransferDialog";
+import type { TransferReceipt } from "./transfer";
+import { sameLocation, type WriteScope } from "./writeAccess";
+import { ReadOnlyBanner } from "./ReadOnlyBanner";
 import { BelongingsPanel } from "./BelongingsPanel";
 import { PatientEntityDialog } from "./PatientEntityDialog";
 import { SeverityBadge } from "./patientPresentation";
@@ -96,6 +100,33 @@ export function Workspace({
   const [preferenceWarning, setPreferenceWarning] = useState("");
   const { branchId, departmentId } = location;
   const branch = branches.find((b) => b.id === branchId);
+  const [arrival, setArrival] = useState<Patient | null>(null);
+  const access = source.writeAccess;
+  const [authorization, setAuthorization] = useState<{ access: typeof access; grant: WriteScope | null }>();
+  const scope = authorization?.access === access ? authorization?.grant : null;
+  useEffect(() => {
+    if (!access) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void access.scope(controller.signal).then(grant => {
+      if (controller.signal.aborted) return;
+      setAuthorization({ access, grant });
+      if (grant) timer = setTimeout(() => setAuthorization(undefined), Math.min(2147483647, Math.max(0, grant.expiresAt - Date.now())));
+    });
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [access]);
+  useLayoutEffect(() => {
+    access?.select(branchId && departmentId ? { branchId, departmentId } : null);
+    return () => access?.select(null);
+  }, [access, branchId, departmentId]);
+  function arrived(receipt: TransferReceipt) {
+    access?.select(null);
+    setArrival(receipt.patient);
+    setLocation({ ...receipt.destination, notice: "" });
+  }
   const selectors = (
     <section className="selectors compact-selectors">
       <label>
@@ -104,6 +135,8 @@ export function Workspace({
           aria-label="Филиал"
           value={branchId}
           onChange={(e) => {
+            access?.select(null);
+            setArrival(null);
             const next = branches.find((b) => b.id === e.target.value);
             setLocation({
               branchId: next?.id ?? "",
@@ -133,6 +166,9 @@ export function Workspace({
           onChange={(e) => {
             const id = e.target.value;
             if (!branch?.departments.some((d) => d.id === id)) return;
+            if (id === departmentId) return;
+            access?.select(null);
+            setArrival(null);
             setLocation({ branchId: branch.id, departmentId: id, notice: "" });
             setPreferenceWarning(
               saveDepartmentPreference(
@@ -166,7 +202,10 @@ export function Workspace({
       key={`${branchId}/${departmentId}`}
       source={source}
       branches={branches}
-      initialTab={initialTab}
+      initialTab={arrival ? "patients" : initialTab}
+      arrival={arrival}
+      allowWrite={source.demo || (!!scope && scope.expiresAt > Date.now() && sameLocation(scope, location))}
+      onTransferred={arrived}
       branch={branch}
       departmentId={departmentId}
       selectors={selectors}
@@ -191,6 +230,9 @@ function Department({
   branch,
   departmentId,
   selectors,
+  arrival,
+  allowWrite,
+  onTransferred,
   selectionNotice,
   preferenceWarning,
   onExpire,
@@ -202,6 +244,9 @@ function Department({
   branch?: Branch;
   departmentId: string;
   selectors: React.ReactNode;
+  arrival: Patient | null;
+  allowWrite: boolean;
+  onTransferred: (receipt: TransferReceipt) => void;
   selectionNotice: string;
   preferenceWarning: string;
   onExpire: (message?: string) => void;
@@ -209,16 +254,17 @@ function Department({
 }) {
   const [detailDiagnostics, setDetailDiagnostics] = useState(false);
   const [overviewOpen, setOverviewOpen] = useState(false);
-  const [writeEnabled, setWriteEnabled] = useState(
+  const [editingEnabled, setEditingEnabled] = useState(
     () => readPreferences(source.demo).editingEnabled,
   );
+  const writeEnabled = allowWrite && editingEnabled;
   const [editingPreferenceWarning, setEditingPreferenceWarning] = useState("");
   const [editing, setEditing] = useState<{
     target: ResultTarget;
     chain: import("./model").Chain;
     defaultPaintColor?: string;
   } | null>(null);
-  const [writeNotice, setWriteNotice] = useState("");
+  const [writeNotice, setWriteNotice] = useState(arrival ? "Пациент переведён" : "");
   const clearWriteNotice = useCallback(() => setWriteNotice(""), []);
   const [discharging, setDischarging] = useState<Patient | null>(null);
   const [moving, setMoving] = useState<Patient | null>(null);
@@ -233,7 +279,7 @@ function Department({
     type?: import("./prescriptions").PrescriptionType;
   } | null>(null);
   const dischargingRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     source.prescriptions?.setEnabled(writeEnabled);
     source.results?.setEnabled(writeEnabled);
     source.discharge?.setEnabled(writeEnabled);
@@ -248,13 +294,17 @@ function Department({
     };
   }, [source, writeEnabled]);
   const [tab, setTab] = useState<Tab>(initialTab ?? "general"),
-    [selected, setSelected] = useState<Patient | null>(null),
+    [selected, setSelected] = useState<Patient | null>(arrival),
     [patientActionsOpen, setPatientActionsOpen] = useState(false),
     [mode, setMode] = useState<"feed" | "grid">("feed");
+  const selectedOrigin = selected && source.transfer?.origin(selected);
+  const movingOrigin = moving && source.transfer?.origin(moving);
+  const movingBranch = branches.find(value => value.id === movingOrigin?.branchId);
+  const canTransfer = writeEnabled && sameLocation(selectedOrigin, { branchId: branch?.id ?? "", departmentId });
   const [patients, setPatients] = useState<Patient[]>([]),
     [patientsLoading, setPatientsLoading] = useState(true),
     [patientsError, setPatientsError] = useState(""),
-    [patientsRefresh, setPatientsRefresh] = useState(0),
+    [patientsRefresh, setPatientsRefresh] = useState(arrival ? 1 : 0),
     [patientsTime, setPatientsTime] = useState<number | null>(null),
     [unknown, setUnknown] = useState(false);
   const expire = useRef(onExpire);
@@ -673,6 +723,7 @@ function Department({
   );
   return (
     <>
+      {!allowWrite && <ReadOnlyBanner />}
       <main
         className={`workspace mobile-workspace ${cardOpen ? "individual-workspace test3-patient" : tab === "general" ? "ward-general" : ""}`}
       >
@@ -754,14 +805,10 @@ function Department({
                   <input
                     type="checkbox"
                     aria-label="Разрешить редактирование"
+                    disabled={!allowWrite}
                     checked={writeEnabled}
                     onChange={(e) => {
-                      source.prescriptions?.setEnabled(e.target.checked);
-                      source.results!.setEnabled(e.target.checked);
-                      source.discharge?.setEnabled(e.target.checked);
-                      source.transfer?.setEnabled(e.target.checked);
-                      source.entities?.setEnabled(e.target.checked);
-                      setWriteEnabled(e.target.checked);
+                      setEditingEnabled(e.target.checked);
                       setWriteNotice("");
                       setEditingPreferenceWarning(
                         saveEditingPreference(e.target.checked, source.demo)
@@ -1148,14 +1195,14 @@ function Department({
                   <button
                     className="secondary"
                     disabled={
-                      !writeEnabled ||
+                      !canTransfer ||
                       patientsLoading ||
                       refreshingAll ||
                       !!editing
                     }
                     onClick={() => {
                       dischargingRef.current = true;
-                      setMoving(selected);
+                      if (canTransfer) setMoving(selected);
                       setWriteNotice("");
                     }}
                   >
@@ -1179,7 +1226,7 @@ function Department({
                     Удалить пациента
                   </button>
                 )}
-                {!writeEnabled && (
+                {allowWrite && !writeEnabled && (
                   <p className="micro">
                     Редактирование отключено в настройках.
                   </p>
@@ -1218,6 +1265,7 @@ function Department({
                     />
                   ) : period ? (
                     <Grid
+                      readOnly={!allowWrite}
                       category={category}
                       onCreate={source.prescriptions && writeEnabled && !editing ? (type) => {
                         dischargingRef.current = true;
@@ -1370,7 +1418,7 @@ function Department({
           setWriteNotice("");
         }}
       />
-      {photoPatient && (
+      {photoPatient && writeEnabled && (
         <PatientPhotoDialog
           patient={photoPatient}
           onClose={() => setPhotoPatient(null)}
@@ -1440,7 +1488,7 @@ function Department({
           }}
         />
       )}
-      {discharging && source.discharge && (
+      {discharging && source.discharge && writeEnabled && (
         <DischargeDialog
           patient={discharging}
           department={[
@@ -1468,13 +1516,14 @@ function Department({
           }}
         />
       )}
-      {moving && source.transfer && branch && (
+      {writeEnabled && moving && movingOrigin && movingBranch &&
+        sameLocation(movingOrigin, { branchId: branch?.id ?? "", departmentId }) && (
         <TransferDialog
           patient={moving}
-          current={{ branchId: branch.id, departmentId }}
+          current={movingOrigin}
           currentLabel={[
-            branch.name,
-            branch.departments.find((d) => d.id === departmentId)?.name,
+            movingBranch.name,
+            movingBranch.departments.find((d) => d.id === movingOrigin.departmentId)?.name,
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -1485,18 +1534,11 @@ function Department({
           }}
           onExpire={(message) => expire.current(message)}
           onSaved={(receipt) => {
-            setPatients(receipt.patients);
-            setPatientsTime(Date.now());
-            store.prune(new Set(receipt.patients.map((p) => p.cardId)));
-            setSelected(null);
-            setSelection(null);
-            setMoving(null);
-            dischargingRef.current = false;
-            setWriteNotice("Пациент переведён");
+            onTransferred(receipt);
           }}
         />
       )}
-      {patientEntity && source.entities && branch && (
+      {patientEntity && source.entities && branch && writeEnabled && (
         <PatientEntityDialog
           service={source.entities}
           patient={patientEntity.patient}

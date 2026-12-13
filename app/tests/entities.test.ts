@@ -5,7 +5,7 @@ import {
   firstSheet,
 } from "../src/patientCreation";
 import { createEntityApi } from "../src/entityApi";
-import { createSessionApi } from "../src/session";
+import { fixtureWriteSession } from "./writeAccessFixture";
 import { normalizeBelongings } from "../src/belongings";
 import { API } from "../src/api";
 const NOW = Date.parse("2026-10-19T12:00:00Z"),
@@ -221,8 +221,8 @@ it("hides network details, rejects paths and closed client", async () => {
   });
   expect(f).toHaveBeenCalledTimes(1);
 });
-function server(mode = "ok") {
-  let patients: unknown[] = [],
+function server(mode = "ok", admitted = false) {
+  let patients: unknown[] = admitted ? [{ id: "patient", card: { id: "card", status: "ACTIVE" } }] : [],
     things: ReturnType<typeof thing>[] = [],
     stale: unknown[] = [];
   const calls: { path: string; method: string; body: any }[] = [];
@@ -269,7 +269,7 @@ function server(mode = "ok") {
     }
     return Response.json(patients);
   });
-  const source = createSessionApi("MOCK", f);
+  const source = fixtureWriteSession("MOCK", f);
   source.entities!.setEnabled(true);
   return {
     source,
@@ -281,7 +281,7 @@ function server(mode = "ok") {
   };
 }
 it("full belongings create/edit/return/receive/consume/delete cycle verifies every write through GET", async () => {
-  const { source, calls } = server(),
+  const { source, calls } = server("ok", true),
     e = source.entities!,
     b = thing();
   expect(await e.list("patient", signal())).toEqual([]);
@@ -341,7 +341,7 @@ it.each(["stale", "error"])(
   },
 );
 it("rejects stale edits, protected identifiers, duplicate sends and disabled writes", async () => {
-  const { source, calls } = server(),
+  const { source, calls } = server("ok", true),
     e = source.entities!;
   const [b] = await e.change(
     "patient",

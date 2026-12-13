@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { stubWriteFetch as fixtureFetch } from "./writeAccessFixture";
+const stubWriteFetch = (fetcher: (...args: any[]) => Promise<Response>) => fixtureFetch(fetcher, { branchId: "west-branch", departmentId: "surgery-dept" });
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -36,9 +38,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.removeAttribute("open");
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => {
+  stubWriteFetch(vi.fn(() => {
       throw Error("No live requests");
     }),
   );
@@ -154,9 +154,7 @@ function mockServer(raw = [rawMedication()], available = branches) {
     method: string;
     body?: Record<string, unknown>;
   }[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
       const method = options.method ?? "GET";
       const body = options.body
         ? JSON.parse(options.body as string)
@@ -301,7 +299,7 @@ it("general feed keeps original state and allows retry after network save error"
   const calls = mockServer([raw]);
   const server = globalThis.fetch;
   let failed = false;
-  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
     if (options.method === "PUT" && !failed) { failed = true; return new Response(null, {status: 500}); }
     return server(url, options);
   }));

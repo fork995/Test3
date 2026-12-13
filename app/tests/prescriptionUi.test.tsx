@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { stubWriteFetch } from "./writeAccessFixture";
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -26,9 +27,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.removeAttribute("open");
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => Promise.reject(Error("Real network forbidden"))),
+  stubWriteFetch(vi.fn(() => Promise.reject(Error("Real network forbidden"))),
   );
 });
 afterEach(async () => {
@@ -240,7 +239,7 @@ it("partial error adopts read-back snapshot, stays open, blocks blind retry", as
 });
 it("App: create procedure, verify GET, refresh grid and delete chain with separate confirmation", async () => {
   const server = prescriptionServer();
-  vi.stubGlobal("fetch", server.fetcher);
+  stubWriteFetch(server.fetcher);
   await act(async () => root.render(<App />));
   (box.querySelector("#jwt") as HTMLInputElement).value = "SYNTHETIC_NOT_A_JWT";
   await act(async () => {
@@ -304,7 +303,7 @@ it('CRI switches the data model, hourly schedule and dilution rate; switches bac
  await click(box.querySelector('.prescription-toggle input')!);expect(box.textContent).toContain('2,4 мл');expect(box.textContent).not.toContain('2,4 мл/мин');
 });
 for (const type of ['MONITORING','ACTIVITY','SOLUTION','MEDICATION','PROCEDURE','NURSING'] as const) it(`App: ${type} refreshes individual and general feeds without another POST`,async()=>{
- const server=prescriptionServer();vi.stubGlobal('fetch',server.fetcher);await act(async()=>root.render(<App/>));
+ const server=prescriptionServer();stubWriteFetch(server.fetcher);await act(async()=>root.render(<App/>));
  (box.querySelector('#jwt') as HTMLInputElement).value='SYNTHETIC_NOT_A_JWT';await act(async()=>{box.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
  await click(button('Пациенты',box.querySelector('.bottom-nav')!));await click(box.querySelector('.patient-card')!);await click(button('+ Назначение'));
  await input('Тип назначения',type);await input('Название назначения','ДЕМО новое '+type);await input('Расписание','once');

@@ -64,3 +64,21 @@
 .prescription-reference summary {cursor:pointer; min-height:44px; padding:12px 0;}
 .prescription-reference table {width:100%; border-collapse:collapse; font-size:14px;}
 .prescription-reference th, .prescription-reference td {text-align:left; padding:8px; border-bottom:1px solid var(--warm-border); overflow-wrap:anywhere;}
+
+.test3-read-only {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    8px max(12px, env(safe-area-inset-left));
+  background: var(--warm-card);
+  color: var(--warm-text);
+  border-bottom: 1px solid var(--warm-border);
+  font-size: 13px;
+  line-height: 1.35;
+  flex: none;
+}
+.grid-frame-expanded > .test3-read-only {
+  position: static;
+  padding: 8px 12px;
+}

@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
+import { fixtureWriteSession } from "./writeAccessFixture";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Workspace } from "../src/Workspace";
 import { PatientPhoto, patientPhotoUrl } from "../src/PatientPhoto";
 import { SaveNotice } from "../src/SaveNotice";
-import { createSessionApi } from "../src/session";
 import { API } from "../src/api";
 import {
   CATEGORIES,
@@ -135,7 +135,7 @@ async function mount(mode: "ok" | "error" | "unverified" = "ok", hold = false) {
       throw Error("Unexpected mock endpoint");
     },
   );
-  source = createSessionApi("SYNTHETIC_NOT_JWT", fetcher);
+  source = fixtureWriteSession("SYNTHETIC_NOT_JWT", fetcher);
   await act(async () =>
     root.render(
       <Workspace

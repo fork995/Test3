@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { stubWriteFetch } from "./writeAccessFixture";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -96,9 +97,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.removeAttribute("open");
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => Promise.reject(Error("No live API"))),
+  stubWriteFetch(vi.fn(() => Promise.reject(Error("No live API"))),
   );
 });
 afterEach(async () => {
@@ -330,9 +329,7 @@ it.each(["EXECUTED", "NOT_EXECUTED"])(
   async (status) => {
     let data = [rawChain(status)];
     const calls: { method: string; path: string }[] = [];
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (u: string | URL | Request, o?: RequestInit) => {
+    stubWriteFetch(vi.fn(async (u: string | URL | Request, o?: RequestInit) => {
         const path = String(u).replace(API, ""),
           method = o?.method ?? "GET";
         calls.push({ path, method });

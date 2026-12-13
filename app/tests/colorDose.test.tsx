@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { stubWriteFetch } from "./writeAccessFixture";
 // Invented data and intercepted fetch only. No real JWT, patients or API operations.
 import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act } from "react";
@@ -46,9 +47,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.removeAttribute("open");
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => {
+  stubWriteFetch(vi.fn(() => {
       throw Error("Live API forbidden");
     }),
   );
@@ -124,9 +123,7 @@ function server(data: RawChain[]) {
     body?: Record<string, unknown>;
     url: string;
   }[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
       const method = options.method ?? "GET",
         body = options.body ? JSON.parse(options.body as string) : undefined;
       calls.push({ method, body, url });

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { stubWriteFetch } from "./writeAccessFixture";
 import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -15,9 +16,7 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => Promise.reject(new Error("Live requests forbidden in tests"))),
+  stubWriteFetch(vi.fn(() => Promise.reject(new Error("Live requests forbidden in tests"))),
   );
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute("open", "");
@@ -73,9 +72,7 @@ async function changeSelect(select: HTMLSelectElement, value: string) {
 }
 function realMock(chains: unknown = workChains()) {
   const calls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
       calls.push(url);
       expect(options.method).toBe("GET");
       expect(url).not.toContain("MOCK_VALUE");
@@ -203,7 +200,7 @@ it.each(["current", "next", "overdue", "later"] as const)("photo opens the corre
   patients[1].weightKg = 9.9;
   const data = [8,10,11,12].map(hour => ({id:`chain-${hour}`,name:`Учебное ${hour}`,type:"MONITORING",elements:[{id:`rev-${hour}`,dates:{start:T(18,hour),periodicity:0},results:[]}]}));
   const calls: string[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
     calls.push(url); expect(options.method).toBe("GET");
     const records = url.includes("/c2/") ? data.map(chain => ({...chain, name: `${chain.name} · карта 2`})) : data;
     return Response.json(url.endsWith("/branches") ? branches : url.endsWith("/patients") ? patients : records);
@@ -609,9 +606,7 @@ it("monitoring comments remain readable in history without invented units", asyn
   ).toContain("38.7");
 });
 it("partial API failures keep successful patients usable and do not claim full success", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
+  stubWriteFetch(vi.fn(
       async (url: string) =>
         new Response(
           JSON.stringify(
@@ -664,9 +659,7 @@ it("refresh removes a newly marked task, keeps other tasks, expansion and scroll
   let updated = false;
   let resolve!: (r: Response) => void;
   const calls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
+  stubWriteFetch(vi.fn(async (url: string) => {
       calls.push(url);
       if (url.endsWith("/branches"))
         return new Response(JSON.stringify(branches));
@@ -708,9 +701,7 @@ it("refresh removes a newly marked task, keeps other tasks, expansion and scroll
 it("a failed department refresh remains retryable and never advances the successful timestamp", async () => {
   let fail = false;
   const calls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
+  stubWriteFetch(vi.fn(async (url: string) => {
       calls.push(url);
       if (fail) return new Response("", { status: 500 });
       return new Response(
@@ -881,9 +872,7 @@ it("loaded medical records are reused through all view/tab switches and scrollin
 });
 it("401 expires connection and cleans all loaded groups", async () => {
   let n = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
+  stubWriteFetch(vi.fn(
       async () =>
         new Response(JSON.stringify(++n === 1 ? branches : []), {
           status: n === 1 ? 200 : 401,
@@ -896,18 +885,14 @@ it("401 expires connection and cleans all loaded groups", async () => {
   expect(container.querySelector(".work-patient")).toBeNull();
 });
 it("CORS/network TypeError has no raw private message and 403 can be retried at login", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => {
+  stubWriteFetch(vi.fn(async () => {
       throw new TypeError("MOCK_PRIVATE_DATA");
     }),
   );
   await connect();
   expect(container.textContent).toContain("Возможные причины: CORS, сеть, TLS");
   expect(container.innerHTML).not.toContain("MOCK_PRIVATE_DATA");
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response("", { status: 403 })),
+  stubWriteFetch(vi.fn(async () => new Response("", { status: 403 })),
   );
   (container.querySelector("#jwt") as HTMLInputElement).value = "MOCK_VALUE";
   await act(async () => {
@@ -943,9 +928,7 @@ it("shift navigation uses real boundaries rather than opening minutes", async ()
 it("progress remains loading until every queued patient has settled", async () => {
   const waits = new Map<string, (response: Response) => void>();
   let chainCalls = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
       if (url.endsWith("/branches"))
         return new Response(JSON.stringify(branches));
       if (url.endsWith("/patients"))
@@ -982,9 +965,7 @@ it("progress remains loading until every queued patient has settled", async () =
 });
 it("a 48-hour actual sheet is available in the grid with horizontal virtualization", async () => {
   let calls = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
+  stubWriteFetch(vi.fn(async (url: string) => {
       calls++;
       const patients = rawPatients(1);
       patients[0].card.treatment.sheets = [
@@ -1122,7 +1103,7 @@ it("keeps the Patients cards and unlocks refresh after a failed request without 
   let finishRequest!: (response: Response) => void;
   let patientRequests = 0;
   let hold = false;
-  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
     if (url.endsWith("/patients")) {
       patientRequests++;
       if (hold) return new Promise<Response>((resolve) => { finishRequest = resolve; });

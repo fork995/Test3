@@ -1,3 +1,4 @@
+import { ReadOnlyBanner } from "./ReadOnlyBanner";
 import {
   memo,
   useEffect,
@@ -283,6 +284,7 @@ const GridRow = memo(function GridRow({
 export function Grid({
   indexes,
   controls,
+  readOnly = false,
   start,
   end,
   zone,
@@ -295,6 +297,7 @@ export function Grid({
   onCreate?: (type: import("./model").Category) => void;
   category?: string;
   controls?: GridControls;
+  readOnly?: boolean;
   start: number;
   end: number;
   zone: string;
@@ -406,6 +409,7 @@ export function Grid({
     toColumn = Math.min(ticks.length, viewport.column + viewport.columns);
   return (
     <div className={`grid-frame${controls ? " live-grid" : ""}${expanded ? " grid-frame-expanded" : ""}`}>
+      {expanded && readOnly && <ReadOnlyBanner />}
       <div className="grid-toolbar">
         <span className="test3-grid-context">
           {patient ? (

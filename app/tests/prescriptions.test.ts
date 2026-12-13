@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
-import { createSessionApi } from "../src/session";
+import { fixtureWriteSession } from "./writeAccessFixture";
 import { normalizeChains } from "../src/model";
 import { createPrescriptionApi } from "../src/prescriptionApi";
 import {
@@ -39,7 +39,7 @@ afterEach(() => {
 });
 async function setup(history = false) {
   const server = prescriptionServer(history),
-    source = createSessionApi("SYNTHETIC_NOT_A_JWT", server.fetcher);
+    source = fixtureWriteSession("SYNTHETIC_NOT_A_JWT", server.fetcher);
   const patient = (await source.patients("b", "d"))[0],
     chains = await source.chains(patient.cardId);
   const service = source.prescriptions!;
@@ -184,13 +184,8 @@ it("revises via PATCH GET POST GET with new ID and parent, preserving all old ma
   expect(r.chains[0].elements[1].specifics.concentration).toEqual(
     d.specifics.concentration,
   );
-  expect(f.server.calls.map((c) => c.method).slice(-6)).toEqual([
-    "GET",
-    "GET",
-    "PATCH",
-    "GET",
-    "POST",
-    "GET",
+  expect(f.server.calls.map((c) => c.method).slice(-8)).toEqual([
+    "GET", "GET", "GET", "PATCH", "GET", "GET", "POST", "GET",
   ]);
 });
 it("finish sends exact end, verifies GET, leaves result history and changes overdue schedule", async () => {

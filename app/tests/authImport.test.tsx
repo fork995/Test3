@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { stubWriteFetch } from "./writeAccessFixture";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -94,9 +95,7 @@ it("parses only a finite exp claim and produces expiry warnings", () => {
 
 it("shows quick login without reading clipboard until the user taps", async () => {
   const readText = clipboard(jwt(Math.floor(Date.now() / 1000) + 3600));
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => response()),
+  stubWriteFetch(vi.fn(async () => response()),
   );
   await render();
   expect(container.textContent).toContain("Быстрый вход");
@@ -115,7 +114,7 @@ it("imports clipboard token, validates through API and clears importAuth", async
     expect(url).not.toContain(token);
     return response();
   });
-  vi.stubGlobal("fetch", fetcher);
+  stubWriteFetch(fetcher);
   await render("?importAuth=1&keep=1");
   await click("Войти с токеном из буфера");
   expect(readText).toHaveBeenCalledOnce();
@@ -135,9 +134,7 @@ it("ends an imported in-memory session when exp is reached", async () => {
   const now = Date.parse("2026-10-27T12:00:00Z");
   vi.setSystemTime(now);
   clipboard(jwt(Math.floor((now + 1000) / 1000)));
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => response()),
+  stubWriteFetch(vi.fn(async () => response()),
   );
   await render();
   await click("Войти с токеном из буфера");
@@ -151,9 +148,7 @@ it("shows a near-expiry warning after successful validation", async () => {
   const now = Date.parse("2026-10-27T12:00:00Z");
   vi.spyOn(Date, "now").mockReturnValue(now);
   clipboard(jwt(Math.floor((now + 20 * 60000) / 1000)));
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => response()),
+  stubWriteFetch(vi.fn(async () => response()),
   );
   await render();
   await click("Войти с токеном из буфера");
@@ -166,9 +161,7 @@ it.each([401, 403])(
   "keeps quick login open after HTTP %s and asks for a fresh token",
   async (status) => {
     clipboard(jwt(Math.floor(Date.now() / 1000) + 3600));
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => response(status)),
+    stubWriteFetch(vi.fn(async () => response(status)),
     );
     await render();
     await click("Войти с токеном из буфера");
@@ -185,7 +178,7 @@ it("rejects an expired clipboard token before any API request", async () => {
   vi.spyOn(Date, "now").mockReturnValue(now);
   clipboard(jwt(Math.floor(now / 1000) - 1));
   const fetcher = vi.fn();
-  vi.stubGlobal("fetch", fetcher);
+  stubWriteFetch(fetcher);
   await render();
   await click("Войти с токеном из буфера");
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
@@ -196,7 +189,7 @@ it("rejects an expired clipboard token before any API request", async () => {
 
 it("handles denied, missing and empty clipboard without network requests", async () => {
   const fetcher = vi.fn();
-  vi.stubGlobal("fetch", fetcher);
+  stubWriteFetch(fetcher);
   clipboard(new DOMException("private clipboard detail", "NotAllowedError"));
   await render();
   await click("Войти с токеном из буфера");
@@ -223,9 +216,7 @@ it("handles denied, missing and empty clipboard without network requests", async
 it("sanitizes network errors and preserves manual login as fallback", async () => {
   const token = jwt(Math.floor(Date.now() / 1000) + 3600);
   clipboard(token);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => Promise.reject(new TypeError(token))),
+  stubWriteFetch(vi.fn(async () => Promise.reject(new TypeError(token))),
   );
   await render();
   await click("Войти с токеном из буфера");

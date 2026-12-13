@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { stubWriteFetch } from "./writeAccessFixture";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -92,7 +93,7 @@ it("saves a verified Stay login and restores it after the tab is reopened", asyn
     expect(url).toBe("https://backend.clevervet.tech/api/branches");
     return response();
   });
-  vi.stubGlobal("fetch", fetcher);
+  stubWriteFetch(fetcher);
   await stayLogin(token, idToken);
   expect(JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)!)).toMatchObject({
     version: 1,
@@ -117,9 +118,7 @@ it("saves a verified Stay login and restores it after the tab is reopened", asyn
 it("shows restoration instead of flashing the login form", async () => {
   saveSession(jwt(), Date.now() + 3_600_000);
   let resolve!: (value: Response) => void;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
+  stubWriteFetch(vi.fn(
       () =>
         new Promise<Response>((done) => {
           resolve = done;
@@ -135,7 +134,7 @@ it("shows restoration instead of flashing the login form", async () => {
 
 it("clears a restored session on 401 but retains it on 403", async () => {
   saveSession(jwt(), Date.now() + 3_600_000);
-  vi.stubGlobal("fetch", vi.fn(async () => response(401)));
+  stubWriteFetch(vi.fn(async () => response(401)));
   await render();
   expect(localStorage.getItem(AUTH_SESSION_KEY)).toBeNull();
   expect(container.querySelector("#jwt")).not.toBeNull();
@@ -143,7 +142,7 @@ it("clears a restored session on 401 but retains it on 403", async () => {
   await act(async () => root.unmount());
   root = createRoot(container);
   saveSession(jwt(), Date.now() + 3_600_000);
-  vi.stubGlobal("fetch", vi.fn(async () => response(403)));
+  stubWriteFetch(vi.fn(async () => response(403)));
   await render();
   expect(localStorage.getItem(AUTH_SESSION_KEY)).not.toBeNull();
   expect(container.textContent).toContain("Повторить проверку");
@@ -151,9 +150,7 @@ it("clears a restored session on 401 but retains it on 403", async () => {
 
 it("retains a potentially valid session after a temporary network error", async () => {
   saveSession(jwt(), Date.now() + 3_600_000);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => {
+  stubWriteFetch(vi.fn(async () => {
       throw new TypeError("private network detail");
     }),
   );
@@ -164,7 +161,7 @@ it("retains a potentially valid session after a temporary network error", async 
 });
 
 it("explicit logout clears memory and persistent authentication", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => response()));
+  stubWriteFetch(vi.fn(async () => response()));
   await stayLogin(jwt());
   const settings = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
     (node) => node.textContent?.includes("Настройки"),
@@ -177,7 +174,7 @@ it("explicit logout clears memory and persistent authentication", async () => {
 });
 
 it("synchronizes an explicit logout from another tab", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => response()));
+  stubWriteFetch(vi.fn(async () => response()));
   await stayLogin(jwt());
   await act(async () => {
     window.dispatchEvent(
@@ -196,7 +193,7 @@ it("keeps the verified in-memory session when localStorage is blocked", async ()
   const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new DOMException("Blocked", "SecurityError");
   });
-  vi.stubGlobal("fetch", vi.fn(async () => response()));
+  stubWriteFetch(vi.fn(async () => response()));
   await stayLogin(jwt());
   expect(container.querySelector(".bottom-nav")).not.toBeNull();
   expect(container.textContent).toContain("Safari не разрешил сохранить сессию");
@@ -214,7 +211,7 @@ it("does not accept a competing Stay token while restoration is in progress", as
         resolve = done;
       }),
   );
-  vi.stubGlobal("fetch", fetcher);
+  stubWriteFetch(fetcher);
   await render();
   await act(async () => {
     window.dispatchEvent(
@@ -238,7 +235,7 @@ it("does not accept a competing Stay token while restoration is in progress", as
 it.each([30, 120, 180, 300, 900, 1800])('restores a valid session after %s seconds and lifecycle events', async (seconds) => {
   vi.useFakeTimers();
   const start = Date.now();
-  vi.stubGlobal('fetch', vi.fn(async () => response()));
+  stubWriteFetch(vi.fn(async () => response()));
   await stayLogin(jwt(Math.floor((start + 7_200_000) / 1000)));
   await act(async () => {
     window.dispatchEvent(new Event('pagehide'));
@@ -256,7 +253,7 @@ it.each([30, 120, 180, 300, 900, 1800])('restores a valid session after %s secon
 it('blocks automatic login after logout and allows an explicit new Stay transfer', async () => {
   const token = jwt();
   const fetcher = vi.fn(async () => response());
-  vi.stubGlobal('fetch', fetcher);
+  stubWriteFetch(fetcher);
   await stayLogin(token);
   const settings = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('Настройки'))!;
   await act(async () => settings.click());

@@ -8,7 +8,7 @@ import {
 } from "../src/finishResults";
 import { createDischargeApi } from "../src/dischargeApi";
 import { createTransferApi } from "../src/transferApi";
-import { createSessionApi } from "../src/session";
+import { fixtureWriteSession } from "./writeAccessFixture";
 import { preservedHistory, transferTargets } from "../src/transfer";
 import { severityLabel, SEVERITIES } from "../src/patientPresentation";
 const FROM = { branchId: "b", departmentId: "d" },
@@ -276,7 +276,7 @@ function server(
 }
 it("verifies new location, unchanged card and histories before updating source list", async () => {
   const { f, calls, data } = server();
-  const source = createSessionApi("MOCK", f);
+  const source = fixtureWriteSession("MOCK", f);
   const [p] = await source.patients("b", "d");
   await expect(source.transfer!.move(p, TO)).rejects.toMatchObject({
     kind: "Disabled",
@@ -300,7 +300,7 @@ it.each(["error", "stale", "new-card", "lost-history"] as const)(
   "never confirms unsafe/unknown transfer %s",
   async (mode) => {
     const { f, calls } = server(mode);
-    const source = createSessionApi("MOCK", f);
+    const source = fixtureWriteSession("MOCK", f);
     const [p] = await source.patients("b", "d");
     source.transfer!.setEnabled(true);
     await expect(source.transfer!.move(p, TO)).rejects.toMatchObject({
@@ -314,7 +314,7 @@ it.each(["error", "stale", "new-card", "lost-history"] as const)(
 );
 it("rejects invalid destination before PATCH and prevents concurrent send", async () => {
   const { f, calls } = server();
-  const source = createSessionApi("MOCK", f);
+  const source = fixtureWriteSession("MOCK", f);
   const [p] = await source.patients("b", "d");
   source.transfer!.setEnabled(true);
   await expect(source.transfer!.move(p, FROM)).rejects.toMatchObject({

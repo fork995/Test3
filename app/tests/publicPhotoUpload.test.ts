@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPublicPhotoUpload } from "../src/photoBackend";
-import { createSessionApi } from "../src/session";
+import { fixtureWriteSession } from "./writeAccessFixture";
 
 const id = "00000000-0000-4000-8000-000000000001";
+const location = { branchId: "branch", departmentId: "department" };
+const card = { id: "synthetic-card", status: "ACTIVE" };
 const photo = "https://storage.yandexcloud.net/clevervet-patient-photos/example.jpg";
 const jpeg = new Blob([Uint8Array.from([255, 216, 255, 217])], { type: "image/jpeg" });
 const jwt = (sub = "synthetic|vet", exp = Math.floor(Date.now() / 1000) + 3600) =>
@@ -103,11 +105,12 @@ describe("public photo adapter", () => {
 
   it.each([[401, "Войдите", "AUTH_INVALID"], [403, "не разрешил", "PATIENT_DENIED"],
     [413, "JPEG отклонён", "TOO_LARGE"], [429, "частоту", "RATE_LIMIT"]] as const)(
-    "handles %i without a retry or card request", async (status, message, error) => {
-      const fetchImpl = vi.fn(async () => Response.json({ error }, { status })) as unknown as typeof fetch;
-      const source = createSessionApi(access, fetchImpl, identity);
+    "handles %i after checking membership without retrying or reconciling", async (status, message, error) => {
+      const fetchImpl = vi.fn(async (url: string) => url.endsWith("/api/test/photo")
+        ? Response.json({ error }, { status }) : Response.json([{ id, card }])) as unknown as typeof fetch;
+      const source = fixtureWriteSession(access, fetchImpl, location, identity);
       await expect(source.uploadPhoto!(id, jpeg, "branch", "department")).rejects.toThrow(message);
-      expect(fetchImpl).toHaveBeenCalledOnce();
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
       source.close();
     });
 
@@ -118,14 +121,14 @@ describe("public photo adapter", () => {
         if (failure === "server") return Response.json({ error: "PATIENT_PUT_UNCONFIRMED" }, { status: 502 });
         return Response.json({ confirmed: false, photo });
       }
-      return Response.json([{ id, photo }]);
+      return Response.json([{ id, card, photo }]);
     }) as unknown as typeof fetch;
-    const source = createSessionApi(access, fetchImpl, identity);
+    const source = fixtureWriteSession(access, fetchImpl, location, identity);
     await expect(source.uploadPhoto!(id, jpeg, "branch", "department")).rejects.toMatchObject({
       message: expect.stringContaining("Карточка перечитана"), observedPhoto: photo,
     });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    expect(fetchImpl).toHaveBeenNthCalledWith(2, expect.stringMatching(/\/branches\/branch\/departments\/department\/patients$/),
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(fetchImpl).toHaveBeenNthCalledWith(3, expect.stringMatching(/\/branches\/branch\/departments\/department\/patients$/),
       expect.objectContaining({ method: "GET", headers: expect.not.objectContaining({ "X-CleverVet-ID-Token": expect.anything() }) }));
     source.close();
   });
@@ -134,8 +137,8 @@ describe("public photo adapter", () => {
     let remotePhoto = "";
     const fetchImpl = vi.fn(async (url: string) => url.endsWith("/api/test/photo")
       ? Response.json({ confirmed: true, photo })
-      : Response.json([{ id, photo: remotePhoto }])) as unknown as typeof fetch;
-    const source = createSessionApi(access, fetchImpl, identity);
+      : Response.json([{ id, card, photo: remotePhoto }])) as unknown as typeof fetch;
+    const source = fixtureWriteSession(access, fetchImpl, location, identity);
     await expect(source.uploadPhoto!(id, jpeg, "branch", "department")).rejects.toMatchObject({ observedPhoto: null });
     remotePhoto = photo;
     expect(await source.uploadPhoto!(id, jpeg, "branch", "department")).toBe(photo);
