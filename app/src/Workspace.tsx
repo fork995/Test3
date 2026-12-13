@@ -552,9 +552,10 @@ function Department({
       </div>
     </>
   );
+  const categories = [...FILTERS, ...extraCategories.map((c) => [c, LABELS[c] || c])];
   const filters = (
     <nav className="category-tabs" aria-label="Категории назначений">
-      {[...FILTERS, ...extraCategories.map((c) => [c, LABELS[c] || c])].map(
+      {categories.map(
         ([value, label]) => (
           <button
             key={value}
@@ -1188,7 +1189,9 @@ function Department({
                 Сетка
               </button>
             </div>
-            <details className="test3-category-menu"><summary>{FILTERS.find(([value]) => value === category)?.[1] || "Категории"} ▾</summary>{filters}</details>
+            {(mode === "feed" || !period || !(selectedData?.hasData || selectedData?.phase === "ready")) && (
+              <details className="test3-category-menu"><summary>{FILTERS.find(([value]) => value === category)?.[1] || "Категории"} ▾</summary>{filters}</details>
+            )}
             {mode === "feed" && viewFilter}
             {source.prescriptions && (
               <button
@@ -1234,30 +1237,25 @@ function Department({
                       onRetry={(card) => void store.request(card, true)}
                     />
                   ) : period ? (
-                    <>
-                      <span className="grid-legend">
-                        ✓ выполнено · × не выполнено · — нет результата · ? статус неизвестен · число — несколько результатов
-                      </span>
-                      <Grid
-                        category={category}
-                        onCreate={source.prescriptions && writeEnabled && !editing ? (type) => {
-                          dischargingRef.current = true;
-                          setPrescriptionEdit({patient: selected, action: "create", type});
-                          setWriteNotice("");
-                        } : undefined}
-                        patientName={selected.name}
-                        key={`${period.key}:${category}`}
-                        indexes={selectedData.indexes.filter(
-                          (i) =>
-                            category === "ALL" || i.chain.type === category,
-                        )}
-                        start={period.start}
-                        end={period.end}
-                        zone={zone}
-                        now={now}
-                        onSelect={selectGrid}
-                      />
-                    </>
+                    <Grid
+                      category={category}
+                      onCreate={source.prescriptions && writeEnabled && !editing ? (type) => {
+                        dischargingRef.current = true;
+                        setPrescriptionEdit({patient: selected, action: "create", type});
+                        setWriteNotice("");
+                      } : undefined}
+                      controls={{ patient: selected, categories, onCategoryChange: setCategory }}
+                      key={period.key}
+                      indexes={selectedData.indexes.filter(
+                        (i) =>
+                          category === "ALL" || i.chain.type === category,
+                      )}
+                      start={period.start}
+                      end={period.end}
+                      zone={zone}
+                      now={now}
+                      onSelect={selectGrid}
+                    />
                   ) : (
                     <p className="notice">Укажите интервал в настройках.</p>
                   )}

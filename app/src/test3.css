@@ -13,16 +13,48 @@
 .test3-patient .work-params{font-size:13px;line-height:1.4;color:var(--warm-text)}
 .test3-patient .work-instruction:not(.warning){display:none}
 .test3-patient .work-mark{font-size:12px;margin-top:6px}
-.test3-patient .grid-toolbar{position:static;display:flex;justify-content:space-between;align-items:center;height:48px;margin:0;padding-bottom:4px}
-.test3-patient .grid-frame-expanded .grid-toolbar{position:static;flex:none;height:48px}
+.test3-patient .grid-toolbar{position:static;flex:none;display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;height:auto;margin:0;padding:4px 0}
+.test3-patient .grid-frame-expanded{padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)}
+.test3-patient .grid-frame-expanded .grid-toolbar{padding-inline:12px 6px}
+.test3-patient .grid-frame-expanded .grid-scroll{border-inline:0;border-radius:0}
+.test3-patient .grid-frame:not(.grid-frame-expanded) .grid-scroll{height:min(57svh,calc(100svh - 400px))}
+.test3-patient .test3-grid-context{min-width:0;font-size:13px;line-height:1.32;color:var(--warm-muted);overflow-wrap:anywhere}
+.test3-patient .test3-grid-context strong{display:block;font-size:16px;color:var(--warm-text)}
+.test3-patient .grid-filters{display:flex;align-items:center;justify-content:space-between;gap:4px;flex:none;min-height:44px;margin-bottom:4px}
+.test3-patient .grid-filters select,.test3-patient .grid-filters button{min-width:0;min-height:44px;border:0;background:transparent;color:var(--warm-text);font-size:16px;font-weight:600;padding:0 4px}
+.test3-patient .grid-frame-expanded .grid-filters{padding-inline:8px}
+.test3-patient .grid-filters select{-webkit-appearance:none;appearance:none;width:auto;max-width:100%;text-overflow:ellipsis;cursor:pointer}
+.test3-patient .grid-hour-filter{position:relative;flex:none;margin:0;color:var(--warm-text)}
+.test3-patient .grid-hour-filter select{padding-right:24px}
+.test3-patient .grid-hour-filter::after{content:"";position:absolute;right:6px;top:17px;width:6px;height:6px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);pointer-events:none}
+.test3-patient .grid-filters select option{background:var(--warm-secondary)}
+.test3-patient .grid-filters:not(.filtered) .grid-category-filter select{width:52px}
+@media(max-width:359px){
+  .test3-patient .grid-filters.filtered{flex-wrap:wrap}
+  .test3-patient .grid-filters.filtered .grid-hour-filter{width:100%;display:flex;justify-content:flex-start}
+  .test3-patient .grid-filters.filtered .grid-hour-filter::after{right:auto;left:120px}
+  .test3-patient .grid-filters.filtered .grid-category-filter{margin:0 auto 0 0}
+}
+.test3-patient .grid-category-filter{display:flex;flex-direction:row;align-items:center;gap:2px;margin:0 0 0 auto;min-width:0;color:var(--warm-text)}
+.test3-patient .grid-category-filter svg{flex:none}
+.test3-patient .grid-filters button{flex:0 0 44px;font-size:22px}
+.test3-patient .grid-head b{font-size:14px}
+.test3-patient .grid-head small{font-size:11px;line-height:1.2;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .test3-patient .grid-row{height:auto}
 .test3-patient .grid-row .name-cell{padding:8px 10px!important;gap:4px;overflow:auto}
 .test3-patient .chain-name{font-size:13px;line-height:17px;display:block;overflow-wrap:anywhere;overflow:visible}
 .test3-patient .grid-clinical{display:block;font-size:12px;line-height:16px;overflow:visible;color:var(--warm-muted)}
 .test3-patient .name-cell .micro{display:block;font-size:11px}
 .test3-patient .grid-cell-clinical{font-size:11px;line-height:14px;display:block}
-.test3-patient .hour-cell{background:var(--cell-fill,var(--warm-bg))}
-.test3-patient .grid-legend{font-size:11px;line-height:1.6}
+.test3-patient .hour-cell{background:var(--warm-bg)}
+.test3-patient .hour-cell .cell-status{background:transparent;font-size:19px;line-height:22px;font-weight:600}
+.test3-patient .grid-color-strip{display:block;width:24px;height:4px;border-radius:2px;margin:4px auto 0;background:var(--cell-fill)}
+.test3-patient .grid-legend{display:flex;flex-wrap:wrap;align-items:baseline;flex:none;gap:3px 12px;margin:0;padding:8px;font-size:13px;line-height:1.4}
+.test3-patient .grid-legend span{white-space:nowrap}
+.test3-patient .grid-legend b{font-size:14px}
+@media(max-height:450px){
+  .test3-patient .grid-frame-expanded .grid-legend{padding-block:4px;flex-wrap:nowrap;overflow-x:auto}
+}
 .test3-dialog{background:var(--warm-card);color:var(--warm-text);border-color:var(--warm-border);padding-inline:20px}
 .test3-dialog .sheet-header h2{font-size:22px;line-height:1.3}
 .test3-dialog label{font-size:13px;line-height:1.4}

@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { Grid, GRID_HOUR, type Selection } from "../src/Grid";
+import { Details } from "../src/Details";
 import { ResultEditor } from "../src/ResultEditor";
 import { HourlyOverview } from "../src/HourlyOverview";
 import { App } from "../src/App";
@@ -374,7 +376,9 @@ it.each(["EXECUTED", "NOT_EXECUTED"])(
     expect(
       box.querySelector('.hour-cell[aria-label*="10:00"] .cell-status')!
         .textContent,
-    ).toBe("—");
+    ).toBe("○");
+    expect(box.querySelector('.hour-cell[aria-label*="10:00"]')?.getAttribute("aria-label"))
+      .toContain("Без отметки");
     expect(
       (
         box.querySelector('.hour-cell[aria-label*="10:00"]') as HTMLElement
@@ -395,3 +399,109 @@ it.each(["EXECUTED", "NOT_EXECUTED"])(
     expect(calls.at(-1)!.method).toBe("GET");
   },
 );
+
+const gridControls = {
+  patient: { name: "Демо", species: "Кошка", weight: "4.2", cage: "А-03" },
+  categories: [["ALL", "Все назначения"], ["NURSING", "Уход"]],
+  onCategoryChange: vi.fn(),
+};
+
+it("patient grid separates status, source and historical colors without inventing a scheduled task", async () => {
+  const indexes = indexChains(normalizeChains([
+    rawChain(undefined, 0, 0), rawChain(undefined, null, 1),
+    rawChain("UNKNOWN", 1, 2), rawChain("EXECUTED", 1, 3),
+    rawChain("NOT_EXECUTED", 1, 4), rawChain(undefined, -1, 5),
+  ]));
+  const props = { indexes, zone, now: at, start: at, end: at + 2 * H, onSelect: vi.fn() };
+  const signs = () => [...box.querySelectorAll(".cell-status")].map((s) => s.textContent);
+  await act(async () => root.render(<Grid {...props} controls={gridControls} />));
+  const cells = box.querySelectorAll<HTMLButtonElement>(".hour-cell");
+  expect(signs()).toEqual(["○", "—", "ПН", "ПН", "?", "○", "✓", "○", "×", "○", "?", "?"]);
+  expect(cells[0].getAttribute("aria-label")).toContain("10:00: Без отметки");
+  expect(cells[1].getAttribute("aria-label")).toContain("Нет задачи");
+  expect(cells[2].getAttribute("aria-label")).toContain("По необходимости");
+  expect(cells[4].getAttribute("aria-label")).toContain("Уточнить");
+  expect(cells[10].getAttribute("aria-label")).toContain("Уточнить расписание");
+  for (const i of [0, 4, 6, 8]) {
+    expect(cells[i].querySelector(".grid-color-strip")).not.toBeNull();
+    expect(cells[i].style.getPropertyValue("--cell-fill")).toBe(i ? "violet" : "yellow");
+  }
+  for (const i of [1, 2, 3, 10]) expect(cells[i].querySelector(".grid-color-strip")).toBeNull();
+  await click(cells[2]);
+  expect(props.onSelect).toHaveBeenCalledWith({ index: indexes[1], at, entries: [] });
+  // An archive has no working-patient controls.
+  await act(async () => root.render(<Grid {...props} />));
+  expect(box.querySelector(".grid-filters,.grid-legend,.grid-color-strip")).toBeNull();
+  expect(signs().slice(0, 4)).toEqual(["—", "—", "—", "—"]);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("opens each recorded minute and paint separately when an hour has multiple manual entries", async () => {
+  const raw = rawChain("EXECUTED", null);
+  const results = raw.elements[0].results;
+  results[0].hour = iso(at + 7 * 60000);
+  results.push({ ...results[0], id: "second", hour: iso(at + 41 * 60000), color: "blue" });
+  const indexes = indexChains(normalizeChains([raw]));
+  const saved = structuredClone(results);
+  const open = vi.fn<(selection: Selection) => void>();
+  await act(async () => root.render(
+    <Grid controls={gridControls} indexes={indexes} zone={zone} now={at} start={at} end={at + 2 * H} onSelect={open} />
+  ));
+  const cell = box.querySelector<HTMLButtonElement>(".hour-cell")!;
+  expect(cell.querySelector(".cell-status")?.textContent).toBe("2");
+  expect(cell.getAttribute("aria-label")).toMatch(/10:07.*10:41/);
+  expect(cell.style.getPropertyValue("--cell-fill")).toContain("violet,blue");
+  await click(cell);
+  const selection = open.mock.calls[0][0];
+  expect(selection.entries?.map((e) => e.result.id)).toEqual(["result-0", "second"]);
+  const patient = normalizePatients([patientRaw()])[0];
+  const edit = vi.fn();
+  await act(async () => root.render(
+    <Details selection={{ ...selection, patient }} zone={zone} onClose={() => {}} onEdit={edit} />
+  ));
+  const details = box.querySelectorAll(".result-detail");
+  expect(details).toHaveLength(2);
+  for (const [i, minute] of [7, 41].entries()) {
+    expect(details[i].textContent).toContain(i ? "10:41" : "10:07");
+    const action = button("Изменить отметку", details[i]);
+    expect(action.disabled).toBe(false);
+    await click(action);
+    expect(edit.mock.calls[i][1]).toBe(at + minute * 60000);
+    expect(edit.mock.calls[i][2].id).toBe(results[i].id);
+  }
+  expect(results).toEqual(saved);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("expanded controls keep the zone, shift date, minutes, category reset and legend accessible", async () => {
+  const start = at + 13.5 * H;
+  const props = {
+    indexes: indexChains(normalizeChains([rawChain(undefined, 1)])),
+    controls: gridControls, start, end: start + 4 * H, zone, now: start, onSelect: vi.fn(),
+  };
+  await act(async () => root.render(<Grid {...props} category="ALL" />));
+  await click(box.querySelector(".grid-expand")!);
+  expect(box.querySelector(".grid-frame-expanded .grid-legend")?.textContent).toContain("по необходимости");
+  expect(box.querySelector(".test3-grid-context")?.textContent).toContain("Демо · А-03");
+  expect(box.querySelector(".name-head")?.textContent).toContain("МСК");
+  const heads = box.querySelectorAll(".grid-head b");
+  expect(heads[0].textContent).toBe("23:30");
+  expect(heads[1].textContent).toBe("00:30");
+  const [hour, category] = box.querySelectorAll<HTMLSelectElement>(".grid-filters select");
+  expect(hour.options[1].textContent).toContain("20 окт · 00:30");
+  async function choose(el: HTMLSelectElement, value: string) {
+    await act(async () => {
+      el.value = value;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  }
+  await choose(hour, "1");
+  expect(box.querySelector(".grid-scroll")!.scrollLeft).toBe(GRID_HOUR);
+  await choose(category, "NURSING");
+  expect(gridControls.onCategoryChange).toHaveBeenCalledWith("NURSING");
+  await act(async () => root.render(<Grid {...props} category="NURSING" />));
+  await click(box.querySelector('.grid-frame-expanded [aria-label="Сбросить категорию"]')!);
+  expect(gridControls.onCategoryChange).toHaveBeenLastCalledWith("ALL");
+  expect(box.querySelector(".grid-scroll")!.scrollLeft).toBe(GRID_HOUR);
+  expect(fetch).not.toHaveBeenCalled();
+});

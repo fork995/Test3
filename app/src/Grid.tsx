@@ -12,11 +12,13 @@ import {
   STATUS,
   lastKnownRevision,
   type IndexedChain,
+  type Patient,
   type Entry,
   type Revision,
 } from "./model";
 import { clinicalParameters } from "./clinical";
 import { cellRevisions, cellFill } from "./cellAppearance";
+import { classifySchedule } from "./hourlySummary";
 import { HOUR, hours, formatTime, formatDate } from "./time";
 export interface Selection {
   index: IndexedChain;
@@ -31,8 +33,100 @@ export const GRID_ROW = 64,
   GRID_HOUR = 48,
   GRID_HEADER = 40;
 const ROW = GRID_ROW;
+const EXTRA_COLUMNS = 4;
+
+// Only the live patient grid has controls. The archive keeps its read-only layout.
+interface GridControls {
+  patient: Pick<Patient, "name" | "cage" | "species" | "weight">;
+  categories: string[][];
+  onCategoryChange: (value: string) => void;
+}
+
+function emptySlot(index: IndexedChain, revisions: Revision[], at: number) {
+  if (revisions.length > 1 || index.intervals.some(({ revision, start, end }) =>
+    start !== null && start < at + HOUR && (end === null || at < end) &&
+    classifySchedule(revision) === "UNCONFIRMED"
+  )) return { sign: "?", label: "Уточнить расписание" };
+  if (!revisions.length) return { sign: "—", label: "Нет задачи" };
+  return classifySchedule(revisions[0]) === "MANUAL_AS_NEEDED"
+    ? { sign: "ПН", label: "По необходимости, ручной режим" }
+    : { sign: "○", label: "Без отметки" };
+}
+
+function GridLegend() {
+  return (
+    <div className="grid-legend" role="group" aria-label="Обозначения в сетке">
+      <span><b>○</b> без отметки</span>
+      <span><b>✓</b> выполнено</span>
+      <span><b>×</b> не выполнено</span>
+      <span><b>?</b> уточнить</span>
+      <span><b>ПН</b> по необходимости</span>
+      <span><b>—</b> нет задачи</span>
+      <span>Число — несколько записей</span>
+    </div>
+  );
+}
+
+function GridFilters({
+  ticks, zone, now, category, controls, onJump, firstColumn, visibleColumns,
+}: {
+  ticks: number[];
+  zone: string;
+  now: number;
+  category: string;
+  controls: GridControls;
+  onJump: (column: number) => void;
+  firstColumn: number;
+  visibleColumns: number;
+}) {
+  const labels = useMemo(() => ticks.map((at) =>
+    formatDate(at, zone).slice(0, 6) + " · " + formatTime(at, zone)
+  ), [ticks, zone]);
+  const [chosen, setChosen] = useState<number>();
+  const current = ticks.findIndex((at) => now >= at && now < at + HOUR);
+  const focus = chosen ?? current;
+  const selected = focus >= firstColumn && focus < firstColumn + visibleColumns
+    ? focus : firstColumn;
+  return (
+    <div className={category === "ALL" ? "grid-filters" : "grid-filters filtered"}>
+      <label className="grid-hour-filter">
+        <select
+          aria-label="Перейти к часу"
+          value={selected}
+          onChange={(event) => {
+            const column = Number(event.target.value);
+            setChosen(column);
+            onJump(column);
+          }}
+        >
+          {labels.map((hour, i) => <option key={ticks[i]} value={i}>{hour}</option>)}
+        </select>
+      </label>
+      <label className="grid-category-filter">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <path d="M3 6h18M6 12h12M9 18h6" />
+        </svg>
+        <select
+          aria-label="Категория назначений в сетке"
+          value={category}
+          onChange={(event) => controls.onCategoryChange(event.target.value)}
+        >
+          {controls.categories.map(([value, title]) =>
+            <option key={value} value={value}>{value === "ALL" ? "Все" : title}</option>
+          )}
+        </select>
+      </label>
+      {category !== "ALL" && (
+        <button type="button" aria-label="Сбросить категорию" onClick={() => controls.onCategoryChange("ALL")}>×</button>
+      )}
+    </div>
+  );
+}
+
 const GridRow = memo(function GridRow({
   index,
+  showPlan,
   ticks,
   end,
   zone,
@@ -45,6 +139,7 @@ const GridRow = memo(function GridRow({
   toColumn,
 }: {
   index: IndexedChain;
+  showPlan: boolean;
   ticks: number[];
   end: number;
   zone: string;
@@ -129,6 +224,12 @@ const GridRow = memo(function GridRow({
           executed = entries.every((e) => e.result.status === "EXECUTED"),
           missed = entries.some((e) => e.result.status === "NOT_EXECUTED");
         const revisions = cellRevisions(index, at, zone, entries);
+        const slot = showPlan && !entries.length ? emptySlot(index, revisions, at) : null;
+        // A manual slot without an explicit paint must stay unpainted.
+        const hasColor = showPlan && (
+          entries.some(({ result }) => result.color.trim()) ||
+          revisions.some((r) => r.color.trim() && classifySchedule(r) !== "MANUAL_AS_NEEDED")
+        );
         const parameters = [
           ...new Set(
             revisions
@@ -139,6 +240,14 @@ const GridRow = memo(function GridRow({
               .filter(Boolean),
           ),
         ].join(" / ");
+        const description = entries.length
+          ? entries.map(({ result }) => {
+              const status = STATUS[result.status] || result.status || "Статус неизвестен";
+              if (!showPlan) return status;
+              const time = result.at !== null && result.at !== at ? formatTime(result.at, zone) + " " : "";
+              return time + (STATUS[result.status] ? status : "Уточнить: " + status);
+            }).join(", ")
+          : slot?.label ?? "Нет достоверного результата";
         return (
           <button
             key={at}
@@ -152,7 +261,7 @@ const GridRow = memo(function GridRow({
             }
             onClick={() => onSelect({ index, at, entries })}
             title={parameters || index.chain.name}
-            aria-label={`${index.chain.name}${parameters ? ` · ${parameters}` : ""}, ${formatTime(at, zone)}: ${entries.length ? entries.map((e) => STATUS[e.result.status] || e.result.status || "Статус неизвестен").join(", ") : "Нет достоверного результата"}`}
+            aria-label={`${index.chain.name}${parameters ? ` · ${parameters}` : ""}, ${formatTime(at, zone)}: ${description}`}
           >
             <span className="cell-status" aria-hidden="true">
               {entries.length
@@ -163,8 +272,9 @@ const GridRow = memo(function GridRow({
                     : executed
                       ? "✓"
                       : "?"
-                : "—"}
+                : slot?.sign ?? "—"}
             </span>
+            {hasColor && <span className="grid-color-strip" aria-hidden="true" />}
             {summary.varied && parameters && (
               <span className="grid-cell-clinical">{parameters}</span>
             )}
@@ -177,7 +287,7 @@ const GridRow = memo(function GridRow({
 });
 export function Grid({
   indexes,
-  patientName,
+  controls,
   start,
   end,
   zone,
@@ -189,7 +299,7 @@ export function Grid({
   indexes: IndexedChain[];
   onCreate?: (type: import("./model").Category) => void;
   category?: string;
-  patientName?: string;
+  controls?: GridControls;
   start: number;
   end: number;
   zone: string;
@@ -207,6 +317,12 @@ export function Grid({
   const container = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
   const initialHour = useRef(now);
+  const patient = controls?.patient;
+  useEffect(() => {
+    if (category === undefined) return;
+    if (container.current) container.current.scrollTop = 0;
+    setViewport((v) => v.row === 0 ? v : { ...v, row: 0 });
+  }, [category]);
   useEffect(() => {
     const el = container.current;
     if (!el || !ticks.length) return;
@@ -251,7 +367,7 @@ export function Grid({
         count: Math.ceil(el.clientHeight / ROW) || 12,
         columns: Math.max(
           3,
-          Math.ceil(((el.clientWidth || 375) - v.nameWidth) / GRID_HOUR) + 4,
+          Math.ceil(((el.clientWidth || 375) - v.nameWidth) / GRID_HOUR) + EXTRA_COLUMNS,
         ),
       }));
     resize();
@@ -294,7 +410,31 @@ export function Grid({
     toColumn = Math.min(ticks.length, viewport.column + viewport.columns);
   return (
     <div className={`grid-frame${expanded ? " grid-frame-expanded" : ""}`}>
-      <div className="grid-toolbar"><span className="test3-grid-context">{patientName && `${patientName} · `}{formatDate(start, zone)} · {zone}</span><button type="button" className="grid-expand" aria-label={expanded ? "Свернуть сетку" : "Расширить сетку"} onClick={() => setExpanded((v) => !v)}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{expanded ? <path d="M4 9h5V4M20 15h-5v5M9 9 3 3M15 15l6 6"/> : <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>}</svg></button></div>
+      <div className="grid-toolbar">
+        <span className="test3-grid-context">
+          {patient ? (
+            <>
+              <strong>{[patient.name, patient.cage].filter(Boolean).join(" · ")}</strong>
+              {[patient.species, patient.weight && patient.weight.replace(/^(\d+)\.(\d+)$/, "$1,$2") + " кг"].filter(Boolean).join(" · ")}
+            </>
+          ) : formatDate(start, zone) + " · " + zone}
+        </span>
+        <button type="button" className="grid-expand" aria-label={expanded ? "Свернуть сетку" : "Расширить сетку"} onClick={() => setExpanded((v) => !v)}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{expanded ? <path d="M4 9h5V4M20 15h-5v5M9 9 3 3M15 15l6 6"/> : <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>}</svg></button>
+      </div>
+      {controls && ticks.length > 0 && (
+        <GridFilters
+          ticks={ticks}
+          now={now}
+          zone={zone}
+          controls={controls}
+          category={category ?? "ALL"}
+          firstColumn={viewport.column}
+          visibleColumns={Math.max(1, viewport.columns - EXTRA_COLUMNS)}
+          onJump={(column) => {
+            if (container.current) container.current.scrollLeft = column * GRID_HOUR;
+          }}
+        />
+      )}
     <div
       ref={container}
       className="grid-scroll"
@@ -309,7 +449,7 @@ export function Grid({
             3,
             Math.ceil(
               ((el.clientWidth || 375) - viewport.nameWidth) / GRID_HOUR,
-            ) + 4,
+            ) + EXTRA_COLUMNS,
           );
         setViewport((v) =>
           v.row === row &&
@@ -336,30 +476,39 @@ export function Grid({
         <div role="row" className="grid-head">
           <div role="columnheader" className="name-head">
             Назначение
+            {controls && <small title={zone}>{zone === "Europe/Moscow" ? "МСК" : zone}</small>}
           </div>
-          {ticks.slice(fromColumn, toColumn).map((at, offset) => (
-            <div
-              role="columnheader"
-              style={{ gridColumn: fromColumn + offset + 2 }}
-              key={at}
-              className={
-                now >= at && now < Math.min(at + HOUR, end) ? "current" : ""
-              }
-            >
-              <b>{formatTime(at, zone)}</b>
-              <small>{formatDate(at, zone).slice(0, 6)}</small>
-            </div>
-          ))}
+          {ticks.slice(fromColumn, toColumn).map((at, offset) => {
+            const time = formatTime(at, zone);
+            const date = formatDate(at, zone);
+            const stamp = controls && date + " · " + time;
+            return (
+              <div
+                role="columnheader"
+                style={{ gridColumn: fromColumn + offset + 2 }}
+                key={at}
+                title={stamp}
+                aria-label={stamp}
+                className={
+                  now >= at && now < Math.min(at + HOUR, end) ? "current" : ""
+                }
+              >
+                <b>{controls ? time.replace(/:00$/, "") : time}</b>
+                <small>{date.slice(0, 6)}</small>
+              </div>
+            );
+          })}
         </div>
         <div className="grid-body" style={{ height: grouped.height }}>
           {grouped.rows.slice(first, last).map((row, i) => row.kind === "heading" ? (
             <div key={`group:${row.label}`} role="row" aria-rowindex={first + i + 2} className="grid-category" style={{ top: row.top, height: row.type && onCreate ? 44 : 28 }}><div style={{ position: "sticky", left: 0, width: row.type && onCreate ? Math.max(viewport.nameWidth, 190) : viewport.nameWidth, height: "100%", display: "flex", alignItems: "center", justifyContent: "space-between", background: "inherit", boxSizing: "border-box" }}><span role="rowheader" style={{ position: "static", height: "auto", minWidth: 0, whiteSpace: "normal" }}>{row.label}</span>{row.type && onCreate && <button className="grid-add" type="button" style={{ flex: "0 0 44px", marginLeft: 0, fontSize: 24, color: "var(--warm-accent, currentColor)" }} aria-label={`Добавить: ${row.label}`} onClick={() => onCreate(row.type!)}>+</button>}</div></div>
           ) : (
-            <GridRow key={row.index.chain.id} index={row.index} position={row.top} height={row.height} rowNumber={first + i} ticks={ticks} end={end} zone={zone} now={now} onSelect={onSelect} fromColumn={fromColumn} toColumn={toColumn} />
+            <GridRow showPlan={!!controls} key={row.index.chain.id} index={row.index} position={row.top} height={row.height} rowNumber={first + i} ticks={ticks} end={end} zone={zone} now={now} onSelect={onSelect} fromColumn={fromColumn} toColumn={toColumn} />
           ))}
         </div>
       </div>
     </div>
+      {controls && <GridLegend />}
     </div>
   );
 }
