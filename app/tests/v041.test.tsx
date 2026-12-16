@@ -221,7 +221,7 @@ it("initial login selects authorized target IDs without wrong or duplicate start
   expect(calls.every((c) => c.method === "GET")).toBe(true);
   await click(container.querySelector(".current-block .compact-feed-patient-toggle")!);
   await click(container.querySelector(".current-block .work-item")!);
-  expect(button("Открыть отметку на")).toBeTruthy();
+  expect(button("Отметить выполнение")).toBeTruthy();
 });
 it("manual department choice, disabled editing and auth survive reload", async () => {
   const calls = mockServer();
@@ -306,7 +306,7 @@ it("general feed keeps original state and allows retry after network save error"
   await login();
   await click(container.querySelector(".current-block .compact-feed-patient-toggle")!);
   await click(container.querySelector(".current-block .work-item")!);
-  await click(button("Открыть отметку на"));
+  await click(button("Отметить выполнение"));
   await click(button("✓ Выполнено"));
   await click(button("Сохранить"));
   expect(container.querySelector('.result-editor [role="alert"]')).not.toBeNull();
@@ -316,7 +316,7 @@ it("general feed keeps original state and allows retry after network save error"
   expect(container.querySelector(".result-editor")).toBeNull();
   expect(raw.elements[0].results).toHaveLength(0);
   await click(container.querySelector(".current-block .work-item")!);
-  await click(button("Открыть отметку на"));
+  await click(button("Отметить выполнение"));
   await click(button("✓ Выполнено"));
   await click(button("Сохранить"));
   expect(calls.filter(c => c.method === "PUT")).toHaveLength(1);
@@ -330,7 +330,7 @@ for (const status of ["EXECUTED", "NOT_EXECUTED"] as const)
     await login();
     await click(container.querySelector(".current-block .compact-feed-patient-toggle")!);
     await click(container.querySelector(".current-block .work-item")!);
-    await click(button("Открыть отметку на"));
+    await click(button("Отметить выполнение"));
     if (status === "EXECUTED") {
       await click(button("✓ Выполнено"));
       await input(container.querySelector("textarea")!, "Проверка 🐈");
@@ -369,7 +369,7 @@ for (const status of ["EXECUTED", "NOT_EXECUTED"] as const)
     const original = cell().style.getPropertyValue("--cell-fill");
     expect(original).toBe("yellow");
     await click(cell());
-    await click(button("Открыть отметку на"));
+    await click(button("Отметить выполнение"));
     if (status === "EXECUTED") await click(button("✓ Выполнено"));
     if (status === "NOT_EXECUTED") {
       await click(button("Не выполнено"));
@@ -440,7 +440,7 @@ it.each([false, true])("inherits the color for a next-hour mark from the individ
   if (!next.querySelector(".work-item"))
     await click(next.querySelector(".work-patient-toggle")!);
   await click(next.querySelector(".work-item")!);
-  await click(button("Открыть отметку на"));
+  await click(button("Отметить выполнение"));
   await click(button("✓ Выполнено"));
   const paint = container.querySelector<HTMLInputElement>('[aria-label="Подкрашивать"]')!;
   expect(paint.checked).toBe(true);
@@ -484,7 +484,7 @@ for (const value of [10, 20, 40, 50])
       container.querySelector(".current-block .work-item")?.textContent,
     ).toContain(`${value} мкг/кг/мин`);
     await click(container.querySelector(".current-block .work-item")!);
-    await click(button("Открыть отметку на"));
+    await click(button("Отметить выполнение"));
     expect(container.querySelector(".result-editor")?.textContent).toContain(
       `${value} мкг/кг/мин`,
     );

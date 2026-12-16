@@ -114,7 +114,7 @@ for (const p of [0, 3])
         />,
       ),
     );
-    expect(box.textContent).toContain("Открыть отметку на");
+    expect(box.textContent).toContain("Отметить выполнение");
     expect(box.textContent).not.toContain("Добавить событие по необходимости");
   });
 it("GET-like new server snapshot activates draft without page reload, missing or ended start stays unavailable", async () => {
@@ -255,12 +255,12 @@ it("keeps midnight separate from both revision starts and passes the selected in
     ));
     const buttons = box.querySelectorAll<HTMLButtonElement>(".add-result");
     expect(buttons).toHaveLength(1);
-    expect(buttons[0].textContent).toBe(`Открыть отметку на ${expectedTime}`);
+    expect(buttons[0].textContent).toBe("Отметить выполнение");
     expect(box.querySelector(".mark-action small")?.textContent).toMatch(
       new RegExp(`Начало версии · 19 окт.*${startTime} МСК`),
     );
     expect(box.querySelector(".detail-hour")?.textContent).toContain(
-      hour === midnight ? "00:00 20 окт" : "21:00 19 окт",
+      `${expectedTime} ${hour === midnight ? "20 окт" : "19 окт"}`,
     );
     await act(async () => buttons[0].click());
     expect(onEdit).toHaveBeenLastCalledWith(revision, hour);
