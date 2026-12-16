@@ -4,7 +4,7 @@
   border-radius: 14px;
   background: var(--warm-secondary);
 }
-.work-board .compact-feed-patient,
+.work-board .compact-feed-patient { overflow: clip; }
 .work-board .work-items { overflow: hidden; }
 .work-board .work-items { gap: 0; padding: 0; }
 .work-board .compact-feed-patient { margin-top: 12px; }

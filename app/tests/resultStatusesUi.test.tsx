@@ -414,7 +414,7 @@ it("patient grid separates status, source and historical colors without inventin
   const signs = () => [...box.querySelectorAll(".cell-status")].map((s) => s.textContent);
   await act(async () => root.render(<Grid {...props} controls={gridControls} />));
   const cells = box.querySelectorAll<HTMLButtonElement>(".hour-cell");
-  expect(signs()).toEqual(["○", "—", "ПН", "ПН", "?", "○", "✓", "○", "×", "○", "?", "?"]);
+  expect(signs()).toEqual(["○", "—", "", "", "?", "○", "✓", "○", "×", "○", "?", "?"]);
   expect(cells[0].getAttribute("aria-label")).toContain("10:00: Без отметки");
   expect(cells[1].getAttribute("aria-label")).toContain("Нет задачи");
   expect(cells[2].getAttribute("aria-label")).toContain("По необходимости");

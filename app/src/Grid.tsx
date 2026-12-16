@@ -51,7 +51,7 @@ function emptySlot(index: IndexedChain, revisions: Revision[], at: number) {
   )) return { sign: "?", label: "Уточнить расписание" };
   if (!revisions.length) return { sign: "—", label: "Нет задачи" };
   return classifySchedule(revisions[0]) === "MANUAL_AS_NEEDED"
-    ? { sign: "ПН", label: "По необходимости, ручной режим" }
+    ? { sign: "", label: "По необходимости, ручной режим" }
     : { sign: "○", label: "Без отметки" };
 }
 

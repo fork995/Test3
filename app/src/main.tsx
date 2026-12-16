@@ -43,3 +43,4 @@ import "./test3.css";
 import "./patientHero.css";
 
 import "./ward.css";
+import "./appointment.css";

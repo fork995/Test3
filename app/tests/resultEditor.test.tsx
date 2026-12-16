@@ -313,7 +313,7 @@ it("full demo flow: editing enabled by default, save, history edit and confirmed
   await click(button("Общая лента", container.querySelector(".bottom-nav")!));
   await click(container.querySelector(".current-block .compact-feed-patient-toggle")!);
   await click(container.querySelector(".current-block .work-item")!);
-  await click(button("Отметить выполнение"));
+  await click(button("Открыть отметку на"));
   await click(button("✓ Выполнено"));
   await textInput(
     container.querySelector("textarea")!,

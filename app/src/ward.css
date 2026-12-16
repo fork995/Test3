@@ -258,7 +258,6 @@
   transform: rotate(-45deg);
 }
 .work-board .hourly-overview[open] > summary::after { transform: rotate(45deg); }
-.ward-totals { color: var(--warm-muted); font-size: 13px; line-height: 1.4; margin: 12px 0; }
 .test3-patient .patient-hero-section { margin: 0; }
 .test3-patient .patient-hero-service > button { font-size: 14px; min-height: 44px; }
 .test3-patient .patient-hero-diagnosis {
@@ -348,3 +347,41 @@
   .test3-patient .ward-hours { gap: 6px; grid-template-columns: repeat(3, minmax(0, 1fr)) 46px; }
   .test3-patient .work-group-heading .ward-category > summary { font-size: 12px; }
 }
+
+/* Each expanded group owns its header so the next one pushes it out. */
+.work-board [data-pinned=true] {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 4;
+  background: var(--warm-bg);
+  flex-wrap: wrap;
+  row-gap: 0;
+  box-shadow: 0 1px var(--warm-border);
+}
+.work-board [data-pinned=true]:has(.ward-menu[open]) { z-index: 16; }
+.work-board .compact-feed-patient-head[data-pinned=true] {
+  background: var(--warm-secondary);
+  border-radius: 0;
+  flex-wrap: nowrap;
+}
+.work-board .compact-feed-patient-head[data-pinned=true] .work-card-link {
+  margin-left: 4px;
+  outline: 1px solid var(--warm-border);
+}
+.work-board .group-identity {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  flex-basis: 100%;
+  padding: 6px 0 2px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--warm-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.work-board .group-identity strong { color: var(--warm-text); font-size: 14px; }
+.work-board .group-hour { color: var(--warm-accent); font-weight: 600; font-variant-numeric: tabular-nums; }
+.work-board .work-history .time-toggle[data-pinned=true] { background: var(--warm-bg); padding-top: 0; row-gap: 5px; }
+.work-board .work-item { scroll-margin-block: 100px; }

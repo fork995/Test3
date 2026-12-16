@@ -1,9 +1,10 @@
+import { AppointmentHeader } from "./AppointmentHeader";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "./api";
 import { clinicalFields, workClinicalFields, clinicalTitle } from "./clinical";
 import { classifySchedule, hasScheduledTaskOn } from "./hourlySummary";
 import { STATUS, safeColor, type Chain } from "./model";
-import { dayKey, formatStamp, formatTime, zonedStart } from "./time";
+import { dayKey, formatTime, zonedStart } from "./time";
 import {
   cellWriteProblem,
   RESULT_REASONS,
@@ -20,6 +21,7 @@ import {
 } from "./resultColors";
 export function ResultEditor({
   initial,
+  demo,
   defaultPaintColor,
   chain,
   writer,
@@ -29,6 +31,7 @@ export function ResultEditor({
   onExpire,
 }: {
   initial: ResultTarget;
+  demo?: boolean;
   defaultPaintColor?: string;
   chain: Chain;
   writer: ResultWriter;
@@ -176,28 +179,17 @@ export function ResultEditor({
         if (!sending.current) onClose();
       }}
     >
-      <div className="sheet-handle" />
-      <header className="sheet-header">
-        <div>
-          <p className="eyebrow">
-            {initial.patient.name} ·{" "}
-            {initial.existing ? "Изменение отметки" : "Новая отметка"}
-          </p>
-          <h2 id="result-title">{clinicalTitle(chain, initial.revision)}</h2>
-        </div>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Закрыть отметку"
-          disabled={busy}
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </header>
-      <p className="result-time">
-        {formatStamp(chosen, initial.zone)} · {initial.zone}
-      </p>
+      <AppointmentHeader
+        patient={initial.patient}
+        demo={demo}
+        at={chosen}
+        zone={initial.zone}
+        title={initial.existing ? "Изменение отметки" : "Новая отметка"}
+        closeLabel="Закрыть отметку"
+        busy={busy}
+        onClose={onClose}
+      />
+      <h2 id="result-title">{clinicalTitle(chain, initial.revision)}</h2>
       <p className="micro">
         Сейчас:{" "}
         {initial.existing

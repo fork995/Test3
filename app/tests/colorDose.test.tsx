@@ -228,7 +228,7 @@ for (const type of CATEGORIES)
         expect(fill()).toBe(base);
         await click(cell());
         await click(
-          button(manual ? "Добавить событие" : "Отметить выполнение"),
+          button(manual ? "Добавить событие" : "Открыть отметку на"),
         );
         if (status === "EXECUTED") await click(button("✓ Выполнено"));
         if (status === "NOT_EXECUTED") {
@@ -311,7 +311,7 @@ it("keeps the manual opt-out for a new completed mark and does not carry color t
   const paint = () => container.querySelector<HTMLInputElement>('[aria-label="Подкрашивать"]')!;
   const open = async (label: string) => {
     await click(container.querySelector(`.hour-cell[aria-label*="${label}"][aria-label*="08:00"]`)!);
-    await click(button("Отметить выполнение"));
+    await click(button("Открыть отметку на"));
     await click(button("✓ Выполнено"));
   };
   await login();
@@ -363,7 +363,7 @@ for (const [name, value, unit, label] of doses)
     expect(container.querySelector("#detail-title")?.textContent).toBe(
       expected,
     );
-    await click(button("Отметить выполнение"));
+    await click(button("Открыть отметку на"));
     expect(container.querySelector("#result-title")?.textContent).toBe(
       expected,
     );

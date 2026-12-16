@@ -1,3 +1,5 @@
+import { AppointmentHeader, zoneLabel } from "./AppointmentHeader";
+import { shortDate } from "./WardControls";
 import { deletionProblem, type PrescriptionAction } from "./prescriptions";
 import { useEffect, useRef } from "react";
 import {
@@ -14,14 +16,31 @@ import {
 } from "./model";
 import { cellWriteProblem, type ResultTarget } from "./resultWriter";
 import { enabledRevision } from "./cellAvailability";
-import { hourStart, hasScheduledTaskOn } from "./hourlySummary";
-import { formatStamp } from "./time";
+import {
+  classifySchedule,
+  hasScheduledTaskOn,
+  hourStart,
+  MANUAL_AS_NEEDED_LABEL,
+} from "./hourlySummary";
+import { formatStamp, formatTime } from "./time";
 import type { Selection } from "./Grid";
 import { cellRevisions } from "./cellAppearance";
-import { classifySchedule, MANUAL_AS_NEEDED_LABEL } from "./hourlySummary";
 import { clinicalFields, workClinicalFields, clinicalTitle } from "./clinical";
+
+const priority = new Map([
+  ["calculated.total", 0],
+  ["calculated.amount", 1],
+  ["specifics.route", 2],
+  ["specifics.concentration", 3],
+]);
+const sourcePaths = new Set([
+  "specifics.weight", "specifics.patientWeightKg", "specifics.patientWeight",
+  "specifics.dosage", "specifics.dose", "specifics.doseValue",
+]);
+
 export function Details({
   selection,
+  demo,
   zone,
   onClose,
   diagnostic = false,
@@ -29,6 +48,7 @@ export function Details({
   onManage,
 }: {
   selection: Selection;
+  demo?: boolean;
   zone: string;
   onClose: () => void;
   diagnostic?: boolean;
@@ -76,6 +96,55 @@ export function Details({
       (a.start ?? instant(a.created) ?? Infinity) -
       (b.start ?? instant(b.created) ?? Infinity),
   );
+  const versionStamp = (time: number) => `${formatStamp(time, zone)} ${zoneLabel(zone)}`;
+  const multiple = index.chain.elements.length > 1;
+  const actions = onEdit && selection.patient
+    ? index.chain.elements.map((revision) => {
+        const asNeeded = classifySchedule(revision) === "MANUAL_AS_NEEDED";
+        const time =
+          at ??
+          (asNeeded
+            ? Math.floor(Date.now() / 60000) * 60000
+            : hourStart(Date.now(), zone));
+        const manual = !hasScheduledTaskOn(revision, time, zone);
+        const target: ResultTarget = {
+          patient: selection.patient!,
+          chainId: index.chain.id,
+          revision,
+          at: time,
+          zone,
+          chain: index.chain,
+        };
+        if (
+          cellWriteProblem(target) ||
+          (entries?.length ?? 0) > 0 ||
+          revision.results.some((r) => r.at === time)
+        )
+          return null;
+        return (
+          <div className="mark-action" key={revision.id}>
+            {multiple && revision.start !== null && (
+              <small>Начало версии · {versionStamp(revision.start)}</small>
+            )}
+            {at === undefined && <small>Время отметки · {versionStamp(time)}</small>}
+            <button className="primary full add-result" onClick={() => onEdit(revision, time)}>
+              {manual
+                ? "Добавить событие по необходимости"
+                : `Открыть отметку на ${formatTime(time, zone)}`}
+              <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16">
+                <path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="2" />
+              </svg>
+            </button>
+          </div>
+        );
+      }).filter(Boolean)
+    : [];
+  const status = entries?.length === 1
+    ? STATUS[entries[0].result.status] || "Уточнить статус"
+    : entries?.length
+      ? `Отметок · ${entries.length}`
+      : selection.scheduled ? "Без отметки" : null;
+
   function resultView(e: Entry) {
     const r = e.result;
     const interval = index.intervalByRevision.get(e.revision);
@@ -137,6 +206,9 @@ export function Details({
             </>
           )}
         </dl>
+        {onEdit && r.at !== null && selection.patient && multiple && e.revision.start !== null && (
+          <p className="micro">Начало версии · {versionStamp(e.revision.start)}</p>
+        )}
         {onEdit && r.at !== null && selection.patient && (
           <button
             className="secondary small"
@@ -177,27 +249,134 @@ export function Details({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="sheet-handle" />
-      <header className="sheet-header">
-        <div>
-          <p className="eyebrow">
-            {LABELS[index.chain.type] || index.chain.type}
-          </p>
-          <h2 id="detail-title">
-            {clinicalTitle(
-              index.chain,
-              orderedRevisions.length === 1 ? orderedRevisions[0] : undefined,
-            )}
-          </h2>
+      <AppointmentHeader
+        patient={selection.patient}
+        demo={demo}
+        at={at}
+        zone={zone}
+        title="Детали"
+        closeLabel="Закрыть детали"
+        onClose={onClose}
+      />
+      <div className="detail-category">
+        <p className="eyebrow">{LABELS[index.chain.type] || index.chain.type}</p>
+        {status && <span>{status}</span>}
+      </div>
+      <h2 id="detail-title">
+        {clinicalTitle(
+          index.chain,
+          orderedRevisions.length === 1 ? orderedRevisions[0] : undefined,
+        )}
+      </h2>
+      {at !== undefined && (
+        <div className="detail-hour">
+          <div>
+            <span>Выбранный час · {zoneLabel(zone)}</span>
+            <strong>{formatTime(at, zone)}</strong> {shortDate(at, zone)}
+          </div>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+          </svg>
         </div>
-        <button
-          className="icon-button"
-          aria-label="Закрыть детали"
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </header>
+      )}
+      {!diagnostic && !!selection.warnings?.length && entries === undefined && (
+        <p className="notice">
+          Расписание требует уточнения. Проверьте назначение в CleverVet.
+        </p>
+      )}
+      {diagnostic && selection.warnings?.length ? (
+        <p className="notice">{selection.warnings.join(" ")}</p>
+      ) : null}
+      {entries?.length === 0 && !selection.scheduled && (
+        <p className="micro">Отметки для этой ячейки нет</p>
+      )}
+      {entries?.map(resultView)}
+      {orderedRevisions.map((revision, i) => {
+        const manual = classifySchedule(revision) === "MANUAL_AS_NEEDED",
+          fields = clinicalFields(index.chain, revision),
+          warnings = workClinicalFields(index.chain, revision).warnings;
+        // Keep the prescribed weight and any inputs with calculation warnings in view.
+        const source = warnings.length ? [] : fields.filter(f => sourcePaths.has(f.path));
+        const main = fields.filter(f => !source.includes(f)).sort((a, b) =>
+          (priority.get(a.path) ?? priority.size) - (priority.get(b.path) ?? priority.size),
+        );
+        const fieldList = (items: typeof fields) => (
+          <dl className="detail-fields">
+            {items.map(f => (
+              <div key={f.path}>
+                <dt>{f.label}</dt>
+                <dd>{f.value}</dd>
+              </div>
+            ))}
+          </dl>
+        );
+        return (
+          <section key={revision.id} className="revision-detail">
+            {manual && <p className="micro">{MANUAL_AS_NEEDED_LABEL}</p>}
+            {warnings.length > 0 && (
+              <p className="micro warning">{warnings.join(" · ")}</p>
+            )}
+            {main.length > 0 && fieldList(main)}
+            {revision.instruction && (
+              <div className="detail-instruction">
+                <h3>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M5 3h14v12l-6 6H5zM13 21v-6h6M8 7h8M8 11h6" />
+                  </svg>
+                  Инструкция
+                </h3>
+                <p className="pre-wrap">{revision.instruction}</p>
+              </div>
+            )}
+            <div className="detail-version">
+              <h3>
+                <i className="swatch" style={{ background: safeColor(revision.color) }} />
+                {diagnostic ? `Редакция ${revision.id}` : "Версия назначения"}
+                {!diagnostic && orderedRevisions.length > 1 && ` · ${i + 1}`}
+              </h3>
+              <div>Начало · {revision.start === null
+                ? "Не задано · редакция неактивна"
+                : versionStamp(revision.start)}</div>
+              {revision.end !== null && <div>Окончание · {versionStamp(revision.end)}</div>}
+            </div>
+            {source.length > 0 && (
+              <details className="detail-source">
+                <summary>Исходные параметры</summary>
+                {fieldList(source)}
+              </details>
+            )}
+            {diagnostic && (
+              <details>
+                <summary>Диагностика и исходные параметры</summary>
+                <dl>
+                  <dt>prescription ID</dt>
+                  <dd>{revision.id}</dd>
+                  <dt>parentId</dt>
+                  <dd>{revision.parentId || "—"}</dd>
+                  <dt>dates.periodicity</dt>
+                  <dd>
+                    {revision.periodicity === null
+                      ? "null"
+                      : String(revision.periodicity)}
+                  </dd>
+                  <dt>Цвет редакции</dt>
+                  <dd>{revision.color || "не указан"}</dd>
+                  <dt>Создана</dt>
+                  <dd>{formatStamp(instant(revision.created), zone)}</dd>
+                  {parameters(revision.specifics).map(([key, value]) => (
+                    <div key={key}>
+                      <dt>{key}</dt>
+                      <dd>{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            )}
+          </section>
+        );
+      })}
       {onManage && (
         <details className="prescription-actions">
           <summary>Действия с назначением</summary>
@@ -253,141 +432,6 @@ export function Details({
           )}
         </details>
       )}
-      {!diagnostic && !!selection.warnings?.length && entries === undefined && (
-        <p className="notice">
-          Расписание требует уточнения. Проверьте назначение в CleverVet.
-        </p>
-      )}
-      {diagnostic && selection.warnings?.length ? (
-        <p className="notice">{selection.warnings.join(" ")}</p>
-      ) : null}
-      {at !== undefined && (
-        <p className="muted">Время: {formatStamp(at, zone)}</p>
-      )}
-      {entries !== undefined && entries.length === 0 && (
-        <p className="micro">
-          {selection.scheduled
-            ? "Запланировано, без отметки"
-            : "Отметки для этой ячейки нет"}
-        </p>
-      )}
-      {entries?.map(resultView)}
-      {onEdit &&
-        selection.patient &&
-        index.chain.elements.map((revision) => {
-          const asNeeded = classifySchedule(revision) === "MANUAL_AS_NEEDED";
-          const time =
-            at ??
-            (asNeeded
-              ? Math.floor(Date.now() / 60000) * 60000
-              : hourStart(Date.now(), zone));
-          const manual = !hasScheduledTaskOn(revision, time, zone);
-          const target: ResultTarget = {
-            patient: selection.patient!,
-            chainId: index.chain.id,
-            revision,
-            at: time,
-            zone,
-            chain: index.chain,
-          };
-          if (
-            cellWriteProblem(target) ||
-            (entries?.length ?? 0) > 0 ||
-            revision.results.some((r) => r.at === time)
-          )
-            return null;
-          return (
-            <button
-              key={revision.id}
-              className="primary full add-result"
-              onClick={() => onEdit(revision, time)}
-            >
-              {manual
-                ? "Добавить событие по необходимости"
-                : "Отметить выполнение"}
-              {index.chain.elements.filter((r) => r.start !== null).length > 1
-                ? ` · ${formatStamp(revision.start, zone)}`
-                : ""}
-            </button>
-          );
-        })}
-      {orderedRevisions.map((revision, i) => {
-        const manual = classifySchedule(revision) === "MANUAL_AS_NEEDED",
-          fields = clinicalFields(index.chain, revision),
-          warnings = workClinicalFields(index.chain, revision).warnings;
-        return (
-          <section key={revision.id} className="revision-detail">
-            <h3>
-              <i
-                className="swatch"
-                style={{ background: safeColor(revision.color) }}
-              />
-              {diagnostic
-                ? `Редакция ${revision.id}`
-                : orderedRevisions.length > 1
-                  ? `Назначение ${i + 1}`
-                  : "Назначение"}
-            </h3>
-            {manual && <p className="micro">{MANUAL_AS_NEEDED_LABEL}</p>}
-            {warnings.length > 0 && (
-              <p className="micro warning">{warnings.join(" · ")}</p>
-            )}
-            <dl>
-              {fields.map((f) => (
-                <div key={f.path}>
-                  <dt>{f.label}</dt>
-                  <dd>{f.value}</dd>
-                </div>
-              ))}
-              <dt>Начало</dt>
-              <dd>
-                {revision.start === null
-                  ? "Не задано · редакция неактивна"
-                  : formatStamp(revision.start, zone)}
-              </dd>
-              {revision.end !== null && (
-                <>
-                  <dt>Окончание</dt>
-                  <dd>{formatStamp(revision.end, zone)}</dd>
-                </>
-              )}
-              {revision.instruction && (
-                <>
-                  <dt>Инструкция</dt>
-                  <dd className="pre-wrap">{revision.instruction}</dd>
-                </>
-              )}
-            </dl>
-            {diagnostic && (
-              <details>
-                <summary>Диагностика и исходные параметры</summary>
-                <dl>
-                  <dt>prescription ID</dt>
-                  <dd>{revision.id}</dd>
-                  <dt>parentId</dt>
-                  <dd>{revision.parentId || "—"}</dd>
-                  <dt>dates.periodicity</dt>
-                  <dd>
-                    {revision.periodicity === null
-                      ? "null"
-                      : String(revision.periodicity)}
-                  </dd>
-                  <dt>Цвет редакции</dt>
-                  <dd>{revision.color || "не указан"}</dd>
-                  <dt>Создана</dt>
-                  <dd>{formatStamp(instant(revision.created), zone)}</dd>
-                  {parameters(revision.specifics).map(([key, value]) => (
-                    <div key={key}>
-                      <dt>{key}</dt>
-                      <dd>{value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
-            )}
-          </section>
-        );
-      })}
       {index.unplaced.length > 0 && (
         <details>
           <summary>
@@ -396,9 +440,13 @@ export function Details({
           {index.unplaced.slice(0, 100).map(resultView)}
         </details>
       )}
-      <button className="secondary full" onClick={onClose}>
-        Закрыть
-      </button>
+      {actions.length ? (
+        <footer className={actions.length === 1 ? "mark-footer" : "mark-options"}>
+          {actions}
+        </footer>
+      ) : (
+        <button className="secondary full" onClick={onClose}>Закрыть</button>
+      )}
     </dialog>
   );
 }

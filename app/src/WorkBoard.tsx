@@ -1,3 +1,4 @@
+import { patientMeta } from "./AppointmentHeader";
 import { useMemo, useRef, useState } from "react";
 import type { Patient, IndexedChain } from "./model";
 import type { CardData } from "./store";
@@ -153,28 +154,39 @@ export function WorkBoard({
       return next;
     });
   }
+  function groupIdentity(patient: Patient) {
+    return <span className="group-identity">
+      <strong>{[patient.name, patient.cage].filter(Boolean).join(" · ")}</strong>
+      {patientMeta(patient)}
+    </span>;
+  }
   function patientRows(
     key: string,
     groups: { prepared: Prepared; rows: Row[] }[],
     caption?: string,
+    historyHour?: number,
   ) {
     return groups.map(({ prepared: p, rows }) => {
-      const expansion = `${key}:${p.patient.cardId}`,
+      const expansion = JSON.stringify([key, p.patient.id, p.patient.cardId]),
         open = individual ? !expanded.has(`collapsed:${expansion}`) : expanded.has(expansion);
       return (
-        <section className="work-patient" key={p.patient.cardId}>
-          <div className="work-group-heading">
+        <section className="work-patient" key={expansion}>
+          <div className="work-group-heading" data-pinned={open}>
+            {open && caption && groupIdentity(p.patient)}
             <button
               className="work-patient-toggle"
               aria-expanded={open}
               aria-label={`${open ? "Свернуть" : "Раскрыть"} ${p.patient.name}, ${rows.length} назначений, ${caption || key}`}
               onClick={() => toggle(individual ? `collapsed:${expansion}` : expansion)}
             >
-              <span className="work-patient-name">{caption || p.patient.name}</span>
-              <span className="work-patient-meta">
-                {p.patient.weight ? `${p.patient.weight} кг` : ""}
-                {p.patient.cage ? ` · ${p.patient.cage}` : ""}
-              </span>
+              {caption ? <span className="work-patient-name">{caption}</span> : (
+                <span className="work-identity">
+                  {groupIdentity(p.patient)}
+                  {historyHour !== undefined && (
+                    <span className="group-hour">{formatTime(historyHour, zone)} · {shortDate(historyHour, zone)}</span>
+                  )}
+                </span>
+              )}
               <b className="work-count">{rows.length}</b>
               <span aria-hidden="true">{open ? "⌃" : "⌄"}</span>
             </button>
@@ -283,12 +295,11 @@ export function WorkBoard({
   const working = [...allSlots.filter(item => item.state === "unmarked" || item.state === "unknown"), ...manualUnknown];
   const missedCount = working.filter(item => item.state === "unmarked" && bucketAt(item.slot.at) === "overdue").length;
   const unmarked = working.filter(item => item.state === "unmarked").length;
-  const uncertain = working.length - unmarked;
   const displayed = working.filter(item => feedFilter === "all" || (item.state === "unmarked" && (feedFilter === "required" || bucketAt(item.slot.at) === "overdue")));
   function compactItems(bucket: "overdue" | "current" | "next" | "later", hour?: number) {
     return displayed.filter(item => bucketAt(item.slot.at) === bucket && (hour === undefined || (item.slot.at >= hour && item.slot.at < hour + HOUR))).sort((a,b) => a.slot.at - b.slot.at);
   }
-  function compactRows(items: typeof displayed, scope: string) {
+  function compactRows(items: typeof displayed, scope: string, caption: string) {
     const groups = new Map<string, { patient: Patient; rows: Row[] }>();
     for (const item of items) {
       const id = JSON.stringify([item.patient.id, item.patient.cardId]);
@@ -301,9 +312,9 @@ export function WorkBoard({
       const open = expanded.has(key);
       const { patient } = group;
       const name = [patient.name, patient.cage].filter(Boolean).join(" · ");
-      const meta = [patient.species, patient.weight && `${patient.weight} кг`].filter(Boolean).join(" · ");
+      const meta = patientMeta(patient);
       return <section className="compact-feed-patient" key={key}>
-        <div className="compact-feed-patient-head">
+        <div className="compact-feed-patient-head" data-pinned={open}>
           <button type="button" className="compact-feed-patient-photo" aria-label={`Открыть карту пациента ${name}`} onClick={() => onOpenPatient(patient)}>
             <PatientPhoto patient={patient} demo={demo} animalFallback />
           </button>
@@ -311,12 +322,13 @@ export function WorkBoard({
             type="button"
             className="compact-feed-patient-toggle"
             aria-expanded={open}
-            aria-label={`${open ? "Свернуть" : "Раскрыть"} ${name}, ${meta ? meta + ", " : ""}${group.rows.length} назначений`}
+            aria-label={`${open ? "Свернуть" : "Раскрыть"} ${name}, ${meta ? meta + ", " : ""}${group.rows.length} назначений, ${caption}`}
             onClick={() => toggle(key)}
           >
             <span className="work-identity">
               <strong>{name}</strong>
               {meta && <span>{meta}</span>}
+              {open && <span className="group-hour">{caption}</span>}
             </span>
             <span className="compact-feed-patient-count">{group.rows.length}</span>
             <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
@@ -389,7 +401,7 @@ export function WorkBoard({
             {at !== null && <small>{shortDate(at, zone)}</small>}
           </h2>
           {unknown > 0 && <p className="micro">Без отметки · {amount - unknown} · Статус не определён · {unknown}</p>}
-          {compactRows(items, scope)}
+          {compactRows(items, scope, caption)}
         </> : amount ? patientRows(scope, individualRows, caption) : (
           <div className="work-group-heading"><h2>{caption}</h2>{renderFilters?.()}</div>
         )}
@@ -429,9 +441,10 @@ export function WorkBoard({
             const open = historyOpen.get(hour) ?? (individual && position === 0);
             return (
               <section key={hour} className="time-block">
-                <button className="time-toggle" aria-expanded={open} onClick={() =>
+                <button className="time-toggle" data-pinned={open && individual} aria-expanded={open} onClick={() =>
                   setHistoryOpen(old => new Map(old).set(hour, !open))
                 }>
+                  {open && individual && groupIdentity(groups[0].prepared.patient)}
                   {shortDate(hour, zone)} · {formatTime(hour, zone)}
                   <span>{count(groups)} {open ? "⌃" : "⌄"}</span>
                 </button>
@@ -439,7 +452,7 @@ export function WorkBoard({
                   <WindowedList key={p.patient.cardId} items={rows} id={rowId} render={row =>
                     <WorkRow row={row} zone={zone} onSelect={s => onSelect({ ...s, patient: p.patient })} />
                   } />
-                ) : patientRows(`history:${hour}`, groups))}
+                ) : patientRows(`history:${hour}`, groups, undefined, hour))}
               </section>
             );
           })}
@@ -482,11 +495,6 @@ export function WorkBoard({
         </>
       )}
       {summary}
-      {compact && !history && <p className="ward-totals">
-        В выборке за смену {unmarked} без отметки, включая будущие часы.{" "}
-        {uncertain ? `Статус не определён · ${uncertain}.` : incomplete ? "Данные неполные." : "Неопределённых статусов нет."}{" "}
-        Завершённые — в истории.
-      </p>}
       {issues > 0 && (
         <section
           className={`schedule-clarification ${issues ? "has-issues" : ""}`}

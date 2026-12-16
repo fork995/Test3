@@ -236,6 +236,18 @@ it.each(["current", "next", "overdue", "later"] as const)("photo opens the corre
   expect(returnedToggle.getAttribute("aria-expanded")).toBe("true");
   expect(container.querySelector(".individual-workspace")).toBeNull();
   expect(returnedToggle.closest(".compact-feed-patient")?.querySelector(".work-item")?.textContent).toContain("карта 2");
+  expect(container.textContent).not.toContain("В выборке за смену");
+  const secondGroup = returnedToggle.closest(".compact-feed-patient")!;
+  expect(secondGroup.querySelector('[data-pinned="true"]')?.textContent).toContain("9.9 кг");
+  await click(secondGroup.querySelector(".work-item")!);
+  expect(container.querySelector("#detail-title")?.textContent).toContain("карта 2");
+  const header = container.querySelector(".appointment-details .sheet-header")!;
+  expect(header.textContent).toContain("Одинаковое имя");
+  expect(header.textContent).toContain("9.9 кг");
+  expect(header.querySelector(".appointment-stamp strong")?.textContent).toBe(
+    { current: "10:00", next: "11:00", overdue: "08:00", later: "12:00" }[bucket],
+  );
+  expect(calls).toHaveLength(before);
 });
 
 it("Tranexam yellow every 8 hours appears at 15:00 Moscow while different result colors stay in history", async () => {

@@ -1465,6 +1465,7 @@ function Department({
       )}
       {editing && source.results && writeEnabled && (
         <ResultEditor
+          demo={source.demo}
           initial={editing.target}
           defaultPaintColor={editing.defaultPaintColor}
           chain={editing.chain}
@@ -1572,6 +1573,7 @@ function Department({
       )}
       {selection && (
         <Details
+          demo={source.demo}
           selection={selection}
           diagnostic={detailDiagnostics}
           zone={zone}
