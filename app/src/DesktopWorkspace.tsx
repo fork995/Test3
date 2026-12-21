@@ -3,31 +3,73 @@ import type { Branch, Patient } from "./model";
 import { cardState } from "./model";
 import type { CardData } from "./store";
 import { PatientPhoto } from "./PatientPhoto";
+import { severityLabel } from "./patientPresentation";
 
 export type WorkspaceTab = "patients" | "general" | "archive" | "settings";
 
-type PatientTab = "overview" | "prescriptions" | "history" | "photos";
+type PatientTab = "overview" | "prescriptions" | "measurements" | "history" | "photos";
 
 const patientTabs: { value: PatientTab; label: string }[] = [
-  { value: "overview", label: "Обзор" },
+  { value: "overview", label: "Общее" },
   { value: "prescriptions", label: "Назначения" },
-  { value: "history", label: "История" },
+  { value: "measurements", label: "Измерения" },
   { value: "photos", label: "Фотографии" },
+  { value: "history", label: "История" },
 ];
 
 function statusLabel(patient: Patient) {
   if (cardState(patient) === "active") return "Активна";
   if (cardState(patient) === "inactive") return "Неактивна";
-  return patient.cardStatus || "Не подтверждён";
+  return "Не подтверждён";
 }
 
+// Do not leak backend enum names into the ward list. Free-text labels are preserved.
+function publicLabel(value: string) {
+  return /^[A-Z][A-Z_0-9]*$/.test(value) ? "" : value;
+}
 function genderLabel(value: string) {
-  return value === "MALE" ? "Самец" : value === "FEMALE" ? "Самка" : value;
+  return value.toUpperCase() === "MALE" ? "Самец" : value.toUpperCase() === "FEMALE" ? "Самка" : publicLabel(value);
+}
+function speciesLabel(value: string) {
+  return value.toUpperCase() === "CAT" ? "Кошка" : value.toUpperCase() === "DOG" ? "Собака" : publicLabel(value);
+}
+function patientFacts(patient: Patient) {
+  return [speciesLabel(patient.species), genderLabel(patient.gender), patient.weight ? `${patient.weight} кг` : ""].filter(Boolean);
+}
+function ageLabel(age: Patient["age"]) {
+  if (!age) return "Возраст не указан";
+  const parts = [age.years && `${age.years} г.`, age.months && `${age.months} мес.`, age.days && `${age.days} дн.`].filter(Boolean);
+  return `Возраст: ${parts.join(" ") || "0 дн."}`;
+}
+function departmentHeading(name?: string) {
+  const clean = name?.trim();
+  if (!clean) return "Отделение не выбрано";
+  const titled = clean.charAt(0).toLocaleUpperCase("ru") + clean.slice(1);
+  return /(?:ое|ее)$/iu.test(titled) && !/отделени/iu.test(titled) ? `${titled} отделение` : titled;
+}
+function CardNumber({ value }: { value: string }) {
+  const [notice, setNotice] = useState("");
+  if (!value) return null;
+  return (
+    <details className="desktop-card-number">
+      <summary>Номер карты</summary>
+      <code>{value}</code>
+      <button type="button" className="secondary" onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          setNotice("Номер скопирован");
+        } catch {
+          setNotice("Выделите номер и скопируйте вручную");
+        }
+      }}>Скопировать номер</button>
+      {notice && <small role="status">{notice}</small>}
+    </details>
+  );
 }
 
 function DesktopSidebar({
   tab,
-  branches,
+  connectionLabel,
   branch,
   departmentId,
   selectors,
@@ -35,7 +77,7 @@ function DesktopSidebar({
   onLogout,
 }: {
   tab: WorkspaceTab;
-  branches: Branch[];
+  connectionLabel: string;
   branch?: Branch;
   departmentId: string;
   selectors: ReactNode;
@@ -67,6 +109,7 @@ function DesktopSidebar({
             className={tab === item.value ? "active" : ""}
             aria-current={tab === item.value ? "page" : undefined}
             onClick={() => onTab(item.value)}
+            aria-label={item.label}
             title={collapsed ? item.label : undefined}
           >
             <span aria-hidden="true">{item.icon}</span>
@@ -80,8 +123,8 @@ function DesktopSidebar({
             <div className="desktop-session-card">
               <span className="desktop-session-dot" aria-hidden="true" />
               <div>
-                <strong>Сеанс подключён</strong>
-                <small>{branches.length ? "CleverVet API" : "Данные недоступны"}</small>
+                <strong>Подключение</strong>
+                <small>{connectionLabel}</small>
               </div>
             </div>
             <div className="desktop-context">
@@ -90,7 +133,7 @@ function DesktopSidebar({
               <span>Отделение</span>
               <strong>{department?.name || "Не выбрано"}</strong>
             </div>
-            <div className="desktop-sidebar-selectors">{selectors}</div>
+            {tab !== "settings" && <div className="desktop-sidebar-selectors">{selectors}</div>}
           </>
         )}
         <button
@@ -114,6 +157,7 @@ function DesktopSidebar({
 }
 
 function DesktopPatientList({
+  departmentName,
   patients,
   visible,
   selected,
@@ -129,6 +173,7 @@ function DesktopPatientList({
   canAdd,
   demo,
 }: {
+  departmentName?: string;
   patients: Patient[];
   visible: Patient[];
   selected: Patient | null;
@@ -174,8 +219,8 @@ function DesktopPatientList({
     <section className="desktop-patient-list" aria-label="Список пациентов">
       <header className="desktop-section-heading">
         <div>
-          <p className="desktop-eyebrow">Стационар</p>
-          <h1>Пациенты</h1>
+          <p className="desktop-eyebrow">Пациенты</p>
+          <h1>{departmentHeading(departmentName)}</h1>
           <p>{loading ? "Загрузка списка…" : `${rows.length} из ${patients.length} доступных карт`}</p>
         </div>
         <div className="desktop-heading-actions">
@@ -192,14 +237,14 @@ function DesktopPatientList({
       <div className="desktop-filters">
         <label className="desktop-search">
           <span aria-hidden="true">⌕</span>
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Поиск по кличке, владельцу или ID" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Поиск по кличке, владельцу или номеру" placeholder="Кличка, владелец или номер" />
         </label>
         <label>
           <span>Статус</span>
           <select value={status} onChange={(event) => {
             const value = event.target.value as typeof status;
             setStatus(value);
-            if (value === "unknown" && !showUnknown) onShowUnknown(true);
+            if (value !== "active" && !showUnknown) onShowUnknown(true);
           }}>
             <option value="active">Активные</option>
             <option value="all">Все доступные</option>
@@ -217,7 +262,10 @@ function DesktopPatientList({
       </div>
       {unknownCount > 0 && (
         <label className="desktop-unknown-toggle">
-          <input type="checkbox" checked={showUnknown} onChange={(event) => onShowUnknown(event.target.checked)} />
+          <input type="checkbox" checked={showUnknown} onChange={(event) => {
+            onShowUnknown(event.target.checked);
+            setStatus(event.target.checked ? "all" : "active");
+          }} />
           Показать карты с неподтверждённым статусом ({unknownCount})
         </label>
       )}
@@ -233,9 +281,7 @@ function DesktopPatientList({
             <thead>
               <tr>
                 <th scope="col">Пациент</th>
-                <th scope="col">Отделение</th>
                 <th scope="col">Статус</th>
-                <th scope="col">Карта</th>
               </tr>
             </thead>
             <tbody>
@@ -258,27 +304,27 @@ function DesktopPatientList({
                       <PatientPhoto patient={patient} demo={demo} />
                       <span>
                         <strong>{patient.name}</strong>
-                        <small>{[patient.species, genderLabel(patient.gender), patient.id].filter(Boolean).join(" · ") || "Данные не указаны"}</small>
+                        <small>{patientFacts(patient).join(" · ") || "Данные не указаны"}</small>
                       </span>
                     </span>
                   </td>
-                  <td>{patient.hospital || "Текущее отделение"}</td>
-                  <td><span className={`desktop-status desktop-status-${cardState(patient)}`}>{statusLabel(patient)}</span></td>
-                  <td>{patient.cardId || "—"}</td>
+                  <td>
+                    <span className={`desktop-status desktop-status-${cardState(patient)}`}>{statusLabel(patient)}</span>
+                    {publicLabel(severityLabel(patient.severity)) && <small className="desktop-patient-severity">{severityLabel(patient.severity)}</small>}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
-      <p className="desktop-table-note">Показаны данные текущего отделения. Постраничная загрузка API не предоставлена.</p>
     </section>
   );
 }
 
 export function DesktopWorkspace({
   tab,
-  branches,
+  connectionLabel = "Статус не подтверждён",
   branch,
   departmentId,
   selectors,
@@ -304,6 +350,7 @@ export function DesktopWorkspace({
 }: {
   tab: WorkspaceTab;
   branches: Branch[];
+  connectionLabel?: string;
   branch?: Branch;
   departmentId: string;
   selectors: ReactNode;
@@ -325,7 +372,7 @@ export function DesktopWorkspace({
   onAdd?: () => void;
   canAdd: boolean;
   onClearSelection: () => void;
-  patientContent: Record<PatientTab, ReactNode>;
+  patientContent: Record<Exclude<PatientTab, "measurements">, ReactNode> & { measurements?: ReactNode };
 }) {
   const [patientTab, setPatientTab] = useState<PatientTab>("overview");
   useEffect(() => setPatientTab("overview"), [selected?.cardId]);
@@ -333,7 +380,7 @@ export function DesktopWorkspace({
     <div className={`desktop-shell${tab === "patients" ? " desktop-shell-patients" : " desktop-shell-nav-only"}`}>
       <DesktopSidebar
         tab={tab}
-        branches={branches}
+        connectionLabel={connectionLabel}
         branch={branch}
         departmentId={departmentId}
         selectors={selectors}
@@ -343,6 +390,7 @@ export function DesktopWorkspace({
       {tab === "patients" && (
         <main className={`desktop-patient-layout${selected ? " desktop-has-selection" : ""}`}>
           <DesktopPatientList
+            departmentName={branch?.departments.find((item) => item.id === departmentId)?.name}
             patients={patients}
             visible={visible}
             selected={selected}
@@ -368,27 +416,24 @@ export function DesktopWorkspace({
                     <div>
                       <p className="desktop-eyebrow">Карточка пациента</p>
                       <h2>{selected.name}</h2>
-                      <p>{[selected.species, genderLabel(selected.gender), selected.weight ? `${selected.weight} кг` : "", selected.cage ? `Клетка ${selected.cage}` : ""].filter(Boolean).join(" · ") || "Данные не указаны"}</p>
+                      <span className={`desktop-status desktop-status-${cardState(selected)}`}>{cardState(selected) === "unknown" ? "Статус карты не подтверждён" : `Карта: ${statusLabel(selected).toLocaleLowerCase("ru")}`}</span>
+                      {publicLabel(severityLabel(selected.severity)) && <p className="desktop-clinical-status">{severityLabel(selected.severity)}</p>}
+                      <p className="desktop-card-facts">{[speciesLabel(selected.species), genderLabel(selected.gender), ageLabel(selected.age), selected.weight ? `${selected.weight} кг` : "", selected.breed, selected.cage ? `Клетка ${selected.cage}` : ""].filter(Boolean).join(" · ") || "Сведения не указаны"}</p>
                     </div>
                   </div>
-                  <div className="desktop-card-badges">
-                    <span className={`desktop-status desktop-status-${cardState(selected)}`}>{statusLabel(selected)}</span>
-                    <small>Карта: {selected.cardId || "—"}</small>
-                  </div>
                 </header>
-                <div className="desktop-card-context">
-                  <span>{selected.hospital || "Текущее отделение"}</span>
-                  <span>{branch?.name || "Филиал не выбран"}</span>
-                  {selectedData?.phase === "error" && <span className="desktop-inline-warning">Ошибка загрузки назначений</span>}
-                </div>
+                {selectedData?.phase === "error" && <p className="desktop-inline-warning" role="status">Ошибка загрузки назначений</p>}
                 <nav className="desktop-card-tabs" aria-label="Разделы карточки пациента">
-                  {patientTabs.map((item) => (
+                  {patientTabs.filter((item) => item.value !== "measurements" || patientContent.measurements !== undefined).map((item) => (
                     <button type="button" key={item.value} className={patientTab === item.value ? "active" : ""} aria-current={patientTab === item.value ? "page" : undefined} onClick={() => setPatientTab(item.value)}>
                       {item.label}
                     </button>
                   ))}
                 </nav>
-                <div className="desktop-card-content">{patientContent[patientTab]}</div>
+                <div className="desktop-card-content">
+                  {patientContent[patientTab]}
+                  {patientTab === "overview" && <CardNumber key={selected.cardId} value={selected.cardId} />}
+                </div>
               </>
             ) : (
               <div className="desktop-empty-selection">

@@ -24,7 +24,12 @@ export function cellRevisions(
       (a.start ?? Infinity) - (b.start ?? Infinity) || a.id.localeCompare(b.id),
   );
 }
-export function cellFill(revisions: Revision[], entries: Entry[] = []): string {
+export const EMPTY_CELL_FILL = "#131f23";
+/** Use undefined, not the legacy fallback color, to mean there is no paint. */
+export function cellPaint(
+  revisions: Revision[],
+  entries: Entry[] = [],
+): string | undefined {
   const colors = [
     ...new Set(
       revisions.flatMap((revision) => {
@@ -49,5 +54,8 @@ export function cellFill(revisions: Revision[], entries: Entry[] = []): string {
   ].slice(0, 8);
   return colors.length > 1
     ? `linear-gradient(90deg,${colors.join(",")})`
-    : (colors[0] ?? "#131f23");
+    : colors[0];
+}
+export function cellFill(revisions: Revision[], entries: Entry[] = []): string {
+  return cellPaint(revisions, entries) ?? EMPTY_CELL_FILL;
 }

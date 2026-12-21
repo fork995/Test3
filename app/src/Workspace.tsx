@@ -17,6 +17,7 @@ import { cardState, CATEGORIES, LABELS, type Branch, type Patient } from "./mode
 import { type Source, receivedAt } from "./source";
 import { PrescriptionStore, type CardData } from "./store";
 import { WorkBoard, type TimeView } from "./WorkBoard";
+import { Feed } from "./Feed";
 import { ScheduleDiagnostics } from "./ScheduleDiagnostics";
 import { useOptionalRefresh } from "./useRefresh";
 import { Grid, type Selection } from "./Grid";
@@ -42,6 +43,7 @@ import {
 } from "./preferences";
 import { initialDepartment } from "./departmentSelection";
 import { hasScheduledTaskOn } from "./hourlySummary";
+import { noOrdersForPeriod } from "./desktopFeedState";
 import {
   deviceZone,
   validZone,
@@ -69,6 +71,7 @@ import {
 } from "./scheduleEngine";
 import { WardMenu, WardShift, WardNavigation, WardIcon, type Tab } from "./WardControls";
 import { DesktopWorkspace } from "./DesktopWorkspace";
+import type { DesktopAppearance } from "./desktopAppearance";
 const FILTERS = [
   ["ALL", "Все назначения"],
   ["MEDICATION", "Препараты"],
@@ -79,18 +82,25 @@ const FILTERS = [
   ["ACTIVITY", "Активность"],
 ];
 export function Workspace({
+  desktopAppearance,
   source,
   branches,
   initialTab,
   onExpire,
   onLogout,
 }: {
+  desktopAppearance?: DesktopAppearance;
   source: Source;
   branches: Branch[];
   initialTab?: Tab;
   onExpire: (message?: string) => void;
   onLogout: () => void;
 }) {
+  const desktopViewport = desktopAppearance !== undefined;
+  // Keep the open desktop section on a department change. The keyed Department
+  // must still discard the old patients, requests, selections and write context.
+  const desktopTab = useRef<Tab | undefined>(initialTab);
+  const rememberTab = useCallback((tab: Tab) => { desktopTab.current = tab; }, []);
   const [location, setLocation] = useState(() =>
     initialDepartment(
       branches,
@@ -203,7 +213,9 @@ export function Workspace({
       key={`${branchId}/${departmentId}`}
       source={source}
       branches={branches}
-      initialTab={arrival ? "patients" : initialTab}
+      initialTab={arrival ? "patients" : desktopViewport ? desktopTab.current : initialTab}
+      desktopAppearance={desktopAppearance}
+      onDesktopTab={rememberTab}
       arrival={arrival}
       allowWrite={source.demo || (!!scope && scope.expiresAt > Date.now() && sameLocation(scope, location))}
       onTransferred={arrived}
@@ -223,33 +235,14 @@ function MaleIcon() {
 function FemaleIcon() {
   return <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="8" cy="5.5" r="3.5"/><path d="M8 9v5.5M5.5 12h5"/></svg>;
 }
-function genderLabel(value: string) {
-  return value === "MALE" ? "Самец" : value === "FEMALE" ? "Самка" : value;
-}
-function useDesktopViewport() {
-  const [desktop, setDesktop] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(min-width: 768px)").matches,
-  );
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia("(min-width: 768px)");
-    const update = () => setDesktop(query.matches);
-    update();
-    query.addEventListener?.("change", update);
-    return () => query.removeEventListener?.("change", update);
-  }, []);
-  return desktop;
-}
-
 function Department({
   source,
   branches,
   initialTab,
   branch,
   departmentId,
+  desktopAppearance,
+  onDesktopTab,
   selectors,
   arrival,
   allowWrite,
@@ -264,6 +257,8 @@ function Department({
   initialTab?: Tab;
   branch?: Branch;
   departmentId: string;
+  desktopAppearance?: DesktopAppearance;
+  onDesktopTab: (tab: Tab) => void;
   selectors: React.ReactNode;
   arrival: Patient | null;
   allowWrite: boolean;
@@ -273,7 +268,7 @@ function Department({
   onExpire: (message?: string) => void;
   onLogout: () => void;
 }) {
-  const desktopViewport = useDesktopViewport();
+  const desktopViewport = desktopAppearance !== undefined;
   const [detailDiagnostics, setDetailDiagnostics] = useState(false);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [editingEnabled, setEditingEnabled] = useState(
@@ -319,6 +314,9 @@ function Department({
     [selected, setSelected] = useState<Patient | null>(arrival),
     [patientActionsOpen, setPatientActionsOpen] = useState(false),
     [mode, setMode] = useState<"feed" | "grid">("feed");
+  useLayoutEffect(() => {
+    if (desktopViewport) onDesktopTab(tab);
+  }, [tab, desktopViewport, onDesktopTab]);
   const selectedOrigin = selected && source.transfer?.origin(selected);
   const movingOrigin = moving && source.transfer?.origin(moving);
   const movingBranch = branches.find(value => value.id === movingOrigin?.branchId);
@@ -719,6 +717,31 @@ function Department({
     }
   }
   useOptionalRefresh(autoRefresh && tab !== "archive", refreshDepartment);
+  const connectionLabel = source.demo ? "Демо · без подключения к API"
+    : !branch || !departmentId ? "Отделение не выбрано"
+    : patientsLoading || refreshingAll ? "Обновление данных…"
+    : patientsError ? "Не удалось обновить пациентов"
+    : errors ? "Назначения загружены не полностью"
+    : patientsTime ? "Список пациентов получен" : "Ожидаем ответ API";
+  // An empty hour/category, a failed request or an unknown card status is not
+  // evidence that the department has no active prescriptions. Use all categories.
+  const confirmedNoOrders = desktopViewport && tab === "general" && !history &&
+    !!branch && !!departmentId && complete && !errors &&
+    !refreshingAll && !unknownPatients.length && active.every(patient => {
+      const card = snapshot.get(patient.cardId);
+      return card?.phase === "ready" && card.hasData && noOrdersForPeriod(card.chains, period, zone);
+    });
+  const feedSyncText = refreshingAll ? "Обновление…"
+    : desktopViewport && patientsError ? "Не обновлено"
+    : desktopViewport && !pending && errors ? "Данные неполны"
+    : lastSuccess ? formatTime(lastSuccess, zone)
+    : confirmedNoOrders ? "Проверено" : "Загрузка…";
+  const refreshFeed = (
+    <button type="button" className={desktopViewport ? "secondary desktop-feed-refresh" : "secondary feed-refresh"}
+      aria-label="Обновить общую ленту" aria-busy={refreshingAll}
+      disabled={pending || refreshingAll || !departmentId}
+      onClick={() => void refreshDepartment()}>Обновить</button>
+  );
   const viewFilter = (
     <div className="work-view-filter" aria-label="Фильтр ленты">
       <button
@@ -755,12 +778,6 @@ function Department({
   ) : null;
   const desktopOverview = selected ? (
     <div className="desktop-overview">
-      <section className="desktop-info-grid" aria-label="Основные сведения">
-        <div><span>Вид</span><strong>{selected.species || "Не указан"}</strong></div>
-        <div><span>Пол</span><strong>{genderLabel(selected.gender) || "Не указан"}</strong></div>
-        <div><span>Возраст</span><strong>Нет в данных API</strong></div>
-        <div><span>Номер карты</span><strong>{selected.cardId || "Не указан"}</strong></div>
-      </section>
       <section className="desktop-overview-section"><h3>Диагноз</h3><p>{selected.diagnoses || "Диагноз не указан"}</p></section>
       <section className="desktop-overview-section"><h3>Владелец</h3><p>{selected.ownerName || "Данные не указаны"}</p></section>
       {desktopPatientActions}
@@ -786,6 +803,15 @@ function Department({
       )}
     </div>
   ) : null;
+  const desktopMeasurements = selected ? (
+    <div className="desktop-appointments">
+      {periodBar}
+      <DataState data={selectedData} onRetry={() => void store.request(selected.cardId, true)} />
+      {selectedData?.phase === "ready" && (period
+        ? <Feed indexes={selectedData.indexes} period={period} zone={zone} category="MONITORING" onSelect={select} />
+        : <p className="notice">Укажите интервал в настройках.</p>)}
+    </div>
+  ) : null;
   const desktopHistory = selected ? (
     <div className="desktop-history">
       <p className="micro">История отметок за выбранный интервал.</p>
@@ -803,15 +829,19 @@ function Department({
   ) : null;
   return (
     <>
-      {desktopViewport && <DesktopWorkspace tab={tab} branches={branches} branch={branch} departmentId={departmentId} selectors={selectors} onTab={changeTab} onLogout={onLogout} patients={patients} visible={visible} selected={selected} selectedData={selectedData} demo={source.demo} loading={patientsLoading} error={patientsError} showUnknown={unknown} unknownCount={unknownPatients.length} onShowUnknown={setUnknown} onSelect={openPatient} onRefresh={() => void refreshDepartment(true)} refreshing={refreshingAll} onAdd={source.entities && branch && departmentId ? () => { dischargingRef.current = true; setPatientEntity({}); } : undefined} canAdd={!!source.entities && !!branch && !!departmentId && writeEnabled && !patientsLoading && !refreshingAll} onClearSelection={() => { setSelected(null); setPatientActionsOpen(false); }} patientContent={{ overview: desktopOverview, prescriptions: desktopAppointments, history: desktopHistory, photos: desktopPhotos }} />}
       {!allowWrite && <ReadOnlyBanner />}
-      <main
-        className={`workspace mobile-workspace ${cardOpen ? "individual-workspace test3-patient" : tab === "general" ? "ward-general" : ""}`}
+      {desktopViewport && <DesktopWorkspace connectionLabel={connectionLabel} tab={tab} branches={branches} branch={branch} departmentId={departmentId} selectors={selectors} onTab={changeTab} onLogout={onLogout} patients={patients} visible={visible} selected={selected} selectedData={selectedData} demo={source.demo} loading={patientsLoading} error={patientsError} showUnknown={unknown} unknownCount={unknownPatients.length} onShowUnknown={setUnknown} onSelect={openPatient} onRefresh={() => void refreshDepartment(true)} refreshing={refreshingAll} onAdd={source.entities && branch && departmentId ? () => { dischargingRef.current = true; setPatientEntity({}); } : undefined} canAdd={!!source.entities && !!branch && !!departmentId && writeEnabled && !patientsLoading && !refreshingAll} onClearSelection={() => { setSelected(null); setPatientActionsOpen(false); }} patientContent={{ overview: desktopOverview, prescriptions: desktopAppointments, measurements: desktopMeasurements, history: desktopHistory, photos: desktopPhotos }} />}
+      {desktopViewport && tab === "patients" && (
+        <SaveNotice key={writeNotice} message={writeNotice} onExpire={clearWriteNotice} />
+      )}
+      {(!desktopViewport || tab !== "patients") && <main
+        data-section={desktopViewport ? tab : undefined}
+        className={`workspace ${desktopViewport ? "desktop-secondary" : "mobile-workspace"} ${cardOpen ? "individual-workspace test3-patient" : tab === "general" ? "ward-general" : ""}`}
       >
         {selectionNotice && tab !== "archive" && (
           <section className="panel" aria-label="Выбор отделения">
             <p role="status">{selectionNotice}</p>
-            {(tab === "general" || (tab === "patients" && !!selected)) &&
+            {!desktopViewport && (tab === "general" || (tab === "patients" && !!selected)) &&
               selectors}
           </section>
         )}
@@ -829,6 +859,7 @@ function Department({
           source.archive ? (
             <Archive
               api={source.archive}
+              searchIds={desktopViewport}
               branches={branches}
               initialBranch={branch?.id ?? ""}
               zone={zone}
@@ -846,6 +877,23 @@ function Department({
                 v0.5.1 · {writeEnabled ? "Редактирование" : "Просмотр"}
               </span>
             </div>
+            {desktopAppearance && (
+              <section className="panel desktop-theme-setting">
+                <h2>Оформление на компьютере</h2>
+                <label>
+                  Тема интерфейса
+                  <select aria-label="Тема интерфейса" value={desktopAppearance.theme} onChange={(event) =>
+                    desktopAppearance.selectTheme(event.currentTarget.value === "light" ? "light" : "dark")
+                  }>
+                    <option value="dark">Тёмная</option>
+                    <option value="light">Светлая</option>
+                  </select>
+                </label>
+                {desktopAppearance.saveFailed && (
+                  <p className="micro warning" role="status">Тема изменена, но браузер не разрешил сохранить выбор. При следующем открытии он может сброситься.</p>
+                )}
+              </section>
+            )}
             <section className="panel">
               <h2>Отделение</h2>
               {selectors}
@@ -855,13 +903,15 @@ function Department({
             </section>
             <section className="panel">
               <h2>Подключение</h2>
-              <p>{source.demo ? "Локальное демо" : "Подключено"}</p>
-              <p className="micro">
+              <p>{desktopViewport ? connectionLabel : source.demo ? "Локальное демо" : "Подключено"}</p>
+              {desktopViewport ? (
+                <p className="micro">{source.demo ? "Учебный сеанс. Данные демонстрационные." : "Текущий сеанс CleverVet. При истечении доступа потребуется повторный вход."}</p>
+              ) : <p className="micro">
                 Токен сохраняется в хранилище Test2 до выхода или истечения.{" "}
                 {source.demo
                   ? "API не используется."
                   : "Ошибки 401 завершают сеанс; 403 означает запрет доступа."}
-              </p>
+              </p>}
               <p className="micro">
                 Пациенты:{" "}
                 {patientsTime
@@ -1376,8 +1426,9 @@ function Department({
             <div className="general-feed-heading">
               <h1><WardIcon name="patients" size={24}/>Общая лента</h1>
               <span className="ward-sync" role="status" data-stale={!lastSuccess || !complete || errors > 0 || refreshingAll}>
-                {source.demo ? "Демо · " : ""}{refreshingAll ? "Обновление…" : lastSuccess ? formatTime(lastSuccess, zone) : "Загрузка…"}
+                {source.demo ? "Демо · " : ""}{feedSyncText}
               </span>
+              {desktopViewport && refreshFeed}
               <WardMenu className="ward-controls" label="Режим ленты и обновление" title="⋯">
                 <p className="micro">{branch?.name} · {branch?.departments.find(d => d.id === departmentId)?.name}</p>
                 {source.demo && <p className="micro">ДЕМО · Вымышленные данные · без запросов к API</p>}
@@ -1386,13 +1437,14 @@ function Department({
                   {lastSuccess ? `Успешное обновление: ${formatStamp(lastSuccess, zone)}` : "Получение данных…"}
                   {autoRefresh ? " · авто 60 с" : ""}
                 </p>
-                <button type="button" className="secondary feed-refresh" aria-label="Обновить общую ленту"
-                  aria-busy={refreshingAll} disabled={pending || refreshingAll || !departmentId}
-                  onClick={() => void refreshDepartment()}>Обновить</button>
+                {!desktopViewport && refreshFeed}
               </WardMenu>
             </div>
             {periodBar}
-            {!active.length && generalFilters()}
+            {(!active.length || confirmedNoOrders) && generalFilters()}
+            {desktopViewport && unknownPatients.length > 0 && (
+              <p className="schedule-alert" role="status">Не включены в ленту карты с неподтверждённым статусом: {unknownPatients.length}.</p>
+            )}
             {patientsError && (
               <p className="schedule-alert" role="status">
                 Список пациентов не обновлён. Отображаются ранее полученные
@@ -1415,7 +1467,15 @@ function Department({
                 </span>
               </div>
             )}
-            {!patientsLoading &&
+            {confirmedNoOrders && (
+              <section className="panel desktop-feed-empty" role="status">
+                <h2>Активных назначений нет</h2>
+                <p>{active.length
+                  ? "Проверены все активные карты выбранного отделения. В выбранной смене назначений нет. Если список изменился, нажмите «Обновить»."
+                  : "В выбранном отделении нет активных карт. Если список изменился, нажмите «Обновить»."}</p>
+              </section>
+            )}
+            {!confirmedNoOrders && !patientsLoading &&
               !patientsError &&
               departmentId &&
               !active.length && (
@@ -1423,7 +1483,7 @@ function Department({
                   Нет пациентов с подтверждёнными активными картами.
                 </p>
               )}
-            {active.length > 0 && (
+            {active.length > 0 && !confirmedNoOrders && (
               <WorkBoard
                 compact
                 view={departmentTime}
@@ -1484,8 +1544,8 @@ function Department({
               Выберите филиал с отделениями в разделе «Настройки».
             </p>
           )}
-      </main>
-      <WardNavigation tab={tab} onTab={changeTab} warnings={warningCount}
+      </main>}
+      {!desktopViewport && <WardNavigation tab={tab} onTab={changeTab} warnings={warningCount}
         cardView={cardOpen ? mode === "grid" ? "grid" : history ? "history" : "feed" : null}
         onView={view => {
           setMode(view === "grid" ? "grid" : "feed");
@@ -1498,7 +1558,7 @@ function Department({
           setPrescriptionEdit({ patient: selected, action: "create" });
           setWriteNotice("");
         }}
-      />
+      />}
       {photoPatient && writeEnabled && (
         <PatientPhotoDialog
           patient={photoPatient}

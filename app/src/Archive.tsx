@@ -24,6 +24,7 @@ export function Archive({
   zone,
   demo,
   onExpire,
+  searchIds = false,
 }: {
   api: ArchiveApi;
   branches: Branch[];
@@ -31,6 +32,7 @@ export function Archive({
   zone: string;
   demo: boolean;
   onExpire: () => void;
+  searchIds?: boolean;
 }) {
   const [branch, setBranch] = useState(initialBranch),
     [draft, setDraft] = useState(emptyArchiveQuery),
@@ -90,7 +92,7 @@ export function Archive({
       return;
     }
     setRequest((r) => ({
-      query: { ...draft },
+      query: { ...draft, ...(searchIds ? { includeIds: true } : {}) },
       page: 0,
       revision: r.revision + 1,
     }));
@@ -146,7 +148,7 @@ export function Archive({
         }}
       >
         <label>
-          Кличка, владелец или номер карты
+          {searchIds ? "Кличка, владелец, номер карты или ID пациента / карты" : "Кличка, владелец или номер карты"}
           <input
             type="search"
             aria-label="Поиск в архиве"

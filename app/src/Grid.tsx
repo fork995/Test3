@@ -18,7 +18,7 @@ import {
   type Revision,
 } from "./model";
 import { clinicalParameters } from "./clinical";
-import { cellRevisions, cellFill } from "./cellAppearance";
+import { cellRevisions, cellPaint, EMPTY_CELL_FILL } from "./cellAppearance";
 import { classifySchedule } from "./hourlySummary";
 import { HOUR, hours, formatTime, formatDate } from "./time";
 import "./gridLayout.css";
@@ -220,6 +220,7 @@ const GridRow = memo(function GridRow({
           executed = entries.every((e) => e.result.status === "EXECUTED"),
           missed = entries.some((e) => e.result.status === "NOT_EXECUTED");
         const revisions = cellRevisions(index, at, zone, entries);
+        const paint = cellPaint(revisions, entries);
         const slot = showPlan && !entries.length ? emptySlot(index, revisions, at) : null;
         // A manual slot without an explicit paint must stay unpainted.
         const hasColor = showPlan && (
@@ -252,9 +253,10 @@ const GridRow = memo(function GridRow({
             style={
               {
                 gridColumn: i + 2,
-                "--cell-fill": cellFill(revisions, entries),
+                "--cell-fill": paint ?? EMPTY_CELL_FILL,
               } as CSSProperties
             }
+            data-unpainted={paint === undefined || undefined}
             onClick={() => onSelect({ index, at, entries })}
             title={parameters || index.chain.name}
             aria-label={`${index.chain.name}${parameters ? ` · ${parameters}` : ""}, ${formatTime(at, zone)}: ${description}`}

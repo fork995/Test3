@@ -1,10 +1,12 @@
 .desktop-shell { display: none; }
 
-@media (min-width: 768px) {
-  :root { --desktop-sidebar-width: 236px; }
+@media (min-width: 1024px) {
+  :root { --desktop-sidebar-width: clamp(200px, 16vw, 256px); }
   .app { max-width: none; margin: 0; }
-  body { min-width: 0; overflow-x: hidden; }
-  .desktop-shell { display: block; min-height: 100dvh; }
+  body { min-width: 0; }
+  .desktop-shell { display: block; min-height: 100dvh; font-size: 16px; }
+  .desktop-shell:has(.desktop-sidebar.is-collapsed) { --desktop-sidebar-width: 76px; }
+  .desktop-shell:has(.desktop-sidebar.is-collapsed) ~ .desktop-secondary { margin-inline-start: 76px; }
   .desktop-sidebar {
     position: fixed;
     inset: 0 auto 0 0;
@@ -13,8 +15,10 @@
     width: var(--desktop-sidebar-width);
     box-sizing: border-box;
     flex-direction: column;
-    gap: 20px;
-    padding: 24px 16px 16px;
+    gap: 16px;
+    padding: 20px 14px 14px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
     border-right: 1px solid var(--warm-border);
     background: #28211f;
   }
@@ -35,8 +39,8 @@
   }
   .desktop-brand-copy { min-width: 0; }
   .desktop-brand-copy strong, .desktop-brand-copy small { display: block; }
-  .desktop-brand-copy strong { font-size: 16px; }
-  .desktop-brand-copy small { margin-top: 2px; color: var(--warm-muted); font-size: 11px; }
+  .desktop-brand-copy strong { font-size: 20px; }
+  .desktop-brand-copy small { margin-top: 2px; color: var(--warm-muted); font-size: 13px; }
   .desktop-sidebar.is-collapsed .desktop-brand { justify-content: center; }
   .desktop-nav { display: grid; gap: 4px; }
   .desktop-nav button {
@@ -44,13 +48,13 @@
     align-items: center;
     gap: 11px;
     min-width: 0;
-    min-height: 42px;
-    padding: 0 12px;
+    min-height: 46px;
+    padding: 6px 12px;
     border: 1px solid transparent;
     border-radius: 10px;
     background: transparent;
     color: var(--warm-muted);
-    font-size: 13px;
+    font-size: 16px;
     text-align: left;
   }
   .desktop-nav button > span:first-child { width: 20px; color: var(--warm-muted); font-size: 18px; text-align: center; }
@@ -62,84 +66,88 @@
   .desktop-sidebar-bottom { display: grid; gap: 12px; margin-top: auto; }
   .desktop-session-card { display: flex; align-items: center; gap: 9px; padding: 11px; border: 1px solid var(--warm-border); border-radius: 10px; background: var(--warm-secondary); }
   .desktop-session-card strong, .desktop-session-card small { display: block; }
-  .desktop-session-card strong { font-size: 12px; }
-  .desktop-session-card small { margin-top: 3px; color: var(--warm-muted); font-size: 11px; }
-  .desktop-session-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: #79c897; box-shadow: 0 0 0 4px #79c89722; }
+  .desktop-session-card strong { font-size: 16px; }
+  .desktop-session-card small { margin-top: 3px; color: var(--warm-muted); font-size: 14px; }
+  .desktop-session-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--warm-muted); }
   .desktop-context { display: grid; gap: 3px; padding: 0 4px; }
-  .desktop-context span { color: var(--warm-muted); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
-  .desktop-context strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .desktop-context span { color: var(--warm-muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+  .desktop-context strong { overflow-wrap: anywhere; font-size: 16px; }
   .desktop-sidebar-selectors { padding-top: 4px; border-top: 1px solid var(--warm-border); }
-  .desktop-sidebar-selectors .selectors { display: grid; gap: 8px; }
-  .desktop-sidebar-selectors label { display: grid; gap: 4px; font-size: 11px; }
-  .desktop-sidebar-selectors select { min-height: 34px; padding: 5px 8px; font-size: 12px; }
-  .desktop-collapse, .desktop-logout { min-height: 34px; border: 0; background: transparent; color: var(--warm-muted); font-size: 11px; text-align: left; }
+  .desktop-sidebar-selectors .selectors { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .desktop-sidebar-selectors label { display: grid; min-width: 0; gap: 4px; font-size: 14px; }
+  .desktop-sidebar-selectors select { width: 100%; min-width: 0; min-height: 44px; padding: 5px 8px; font-size: 16px; }
+  .desktop-collapse, .desktop-logout { min-height: 44px; border: 0; background: transparent; color: var(--warm-muted); font-size: 14px; text-align: left; }
   .desktop-collapse { display: flex; align-items: center; gap: 9px; padding: 0 4px; }
   .desktop-collapse:hover, .desktop-logout:hover { color: var(--warm-text); }
   .desktop-logout { border-top: 1px solid var(--warm-border); padding: 12px 4px 0; }
   .desktop-shell-patients { height: 100dvh; overflow: hidden; }
-  .desktop-patient-layout { display: grid; grid-template-columns: minmax(500px, 1fr) minmax(410px, .82fr); gap: 16px; height: 100dvh; min-height: 0; margin-left: var(--desktop-sidebar-width); padding: 24px; box-sizing: border-box; }
+  .desktop-patient-layout { display: grid; grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr); gap: clamp(12px, 1vw, 20px); height: 100%; min-height: 0; margin-left: var(--desktop-sidebar-width); padding: clamp(12px, 1.15vw, 24px); box-sizing: border-box; }
   .desktop-patient-list, .desktop-patient-card { min-width: 0; min-height: 0; border: 1px solid var(--warm-border); border-radius: 14px; background: var(--warm-card); }
-  .desktop-patient-list { display: flex; height: 100%; flex-direction: column; overflow: hidden; }
-  .desktop-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 24px 24px 18px; border-bottom: 1px solid var(--warm-border); }
-  .desktop-section-heading h1 { margin: 3px 0 4px; font-size: 25px; letter-spacing: -.02em; }
-  .desktop-section-heading p:last-child { margin: 0; color: var(--warm-muted); font-size: 12px; }
-  .desktop-eyebrow { margin: 0; color: var(--warm-accent); font-size: 10px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+  .desktop-patient-list { display: flex; height: 100%; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+  .desktop-section-heading { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 18px clamp(14px, 1.2vw, 24px); border-bottom: 1px solid var(--warm-border); }
+  .desktop-section-heading h1 { margin: 3px 0 4px; font-size: clamp(24px, 1.8vw, 28px); line-height: 1.2; letter-spacing: -.02em; overflow-wrap: anywhere; }
+  .desktop-section-heading p:last-child { margin: 0; color: var(--warm-muted); font-size: 15px; }
+  .desktop-eyebrow { margin: 0; color: var(--warm-accent); font-size: 13px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
   .desktop-heading-actions { display: flex; align-items: center; gap: 8px; }
-  .desktop-primary-button, .desktop-icon-button { min-height: 38px; border: 1px solid var(--warm-border); border-radius: 8px; background: var(--warm-secondary); color: var(--warm-text); }
-  .desktop-primary-button { padding: 0 13px; background: var(--warm-accent); border-color: var(--warm-accent); color: var(--warm-bg); font-size: 12px; font-weight: 700; }
-  .desktop-icon-button { width: 38px; font-size: 18px; }
+  .desktop-primary-button, .desktop-icon-button { min-height: 44px; border: 1px solid var(--warm-border); border-radius: 8px; background: var(--warm-secondary); color: var(--warm-text); }
+  .desktop-primary-button { padding: 0 13px; background: var(--warm-accent); border-color: var(--warm-accent); color: var(--warm-bg); font-size: 16px; font-weight: 700; }
+  .desktop-icon-button { width: 44px; font-size: 20px; }
   .desktop-primary-button:disabled, .desktop-icon-button:disabled { opacity: .48; }
-  .desktop-filters { display: grid; grid-template-columns: minmax(200px, 1fr) 126px 140px; gap: 8px; padding: 14px 18px; border-bottom: 1px solid var(--warm-border); }
-  .desktop-filters label { display: grid; min-width: 0; gap: 4px; color: var(--warm-muted); font-size: 10px; }
-  .desktop-filters select, .desktop-search input { box-sizing: border-box; width: 100%; min-height: 34px; padding: 6px 9px; border: 1px solid var(--warm-border); border-radius: 7px; background: var(--warm-secondary); color: var(--warm-text); font-size: 12px; }
-  .desktop-search { position: relative; display: flex !important; align-items: center; gap: 0 !important; }
+  .desktop-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; padding: 12px clamp(14px, 1.2vw, 24px); border-bottom: 1px solid var(--warm-border); }
+  .desktop-filters label { display: grid; min-width: 0; gap: 4px; color: var(--warm-muted); font-size: 14px; }
+  .desktop-filters select, .desktop-search input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 44px; padding: 6px 9px; border: 1px solid var(--warm-border); border-radius: 7px; background: var(--warm-secondary); color: var(--warm-text); font-size: 16px; }
+  .desktop-search { grid-column: 1/-1; position: relative; display: flex !important; align-items: center; gap: 0 !important; }
   .desktop-search > span { position: absolute; left: 10px; z-index: 1; color: var(--warm-muted); font-size: 17px; }
   .desktop-search input { padding-left: 29px; }
-  .desktop-unknown-toggle { display: flex; align-items: center; gap: 7px; padding: 9px 18px; border-bottom: 1px solid var(--warm-border); color: var(--warm-muted); font-size: 11px; }
-  .desktop-table-wrap { flex: 1; overflow: auto; }
-  .desktop-patients-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  .desktop-patients-table th { position: sticky; top: 0; z-index: 1; padding: 10px 12px; border-bottom: 1px solid var(--warm-border); background: var(--warm-card); color: var(--warm-muted); font-size: 10px; font-weight: 600; text-align: left; white-space: nowrap; }
-  .desktop-patients-table td { padding: 10px 12px; border-bottom: 1px solid #594a4355; vertical-align: middle; }
+  .desktop-unknown-toggle { display: flex; align-items: center; gap: 7px; min-height: 44px; padding: 7px 16px; border-bottom: 1px solid var(--warm-border); color: var(--warm-muted); font-size: 14px; }
+  .desktop-table-wrap { flex: 1 0 auto; min-width: 0; }
+  .desktop-patients-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 16px; }
+  .desktop-patients-table th:last-child { width: clamp(108px, 25%, 190px); }
+  .desktop-patients-table th { position: sticky; inset-block-start: 0; z-index: 1; padding: 10px 12px; border-bottom: 1px solid var(--warm-border); background: var(--warm-card); color: var(--warm-muted); font-size: 14px; font-weight: 600; text-align: left; white-space: nowrap; }
+  .desktop-patients-table td { height: 96px; padding: 10px 12px; box-sizing: border-box; border-bottom: 1px solid #594a4355; vertical-align: middle; }
   .desktop-patients-table tbody tr { cursor: pointer; outline: none; }
   .desktop-patients-table tbody tr:hover { background: var(--warm-secondary); }
   .desktop-patients-table tbody tr.selected { background: #54392f; box-shadow: inset 3px 0 0 var(--warm-accent); }
   .desktop-patients-table tbody tr:focus-visible { box-shadow: inset 0 0 0 2px var(--warm-accent); }
-  .desktop-patient-cell { display: flex; align-items: center; gap: 10px; min-width: 185px; }
-  .desktop-patient-cell .patient-photo { width: 38px; height: 38px; min-width: 38px; border-radius: 9px; }
+  .desktop-patient-cell { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .desktop-patient-cell > span:last-child, .desktop-card-patient > div { min-width: 0; }
+  .desktop-patient-cell .patient-photo { width: 72px; height: 72px; min-width: 72px; flex: none; border-radius: 12px; font-size: 28px; }
   .desktop-patient-cell strong, .desktop-patient-cell small { display: block; }
-  .desktop-patient-cell strong { overflow: hidden; max-width: 210px; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-  .desktop-patient-cell small { margin-top: 3px; color: var(--warm-muted); font-size: 10px; }
-  .desktop-status { display: inline-flex; align-items: center; min-height: 23px; padding: 0 8px; border-radius: 999px; background: var(--warm-secondary); color: var(--warm-muted); font-size: 10px; white-space: nowrap; }
+  .desktop-patient-cell strong { overflow-wrap: anywhere; font-size: clamp(20px, 1.4vw, 22px); line-height: 1.2; }
+  .desktop-patient-cell small, .desktop-patient-severity { display: block; margin-top: 4px; overflow-wrap: anywhere; color: var(--warm-muted); font-size: 15px; line-height: 1.35; }
+  .desktop-status { display: inline-flex; align-items: center; box-sizing: border-box; max-width: 100%; min-height: 28px; padding: 3px 8px; border-radius: 10px; background: var(--warm-secondary); color: var(--warm-muted); font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; }
   .desktop-status-active { background: #244b3a; color: #a4dfb8; }
   .desktop-status-unknown { background: #52462d; color: #e8c98b; }
   .desktop-status-inactive { background: #493536; color: #d7a5a2; }
-  .desktop-table-note { margin: 0; padding: 10px 18px; border-top: 1px solid var(--warm-border); color: var(--warm-muted); font-size: 10px; }
-  .desktop-state { margin: auto; padding: 30px; color: var(--warm-muted); font-size: 13px; text-align: center; }
+  .desktop-state { margin: auto; padding: 24px; color: var(--warm-muted); font-size: 16px; text-align: center; }
   .desktop-state-error { color: #edaaa2; }
-  .desktop-patient-card { display: flex; height: 100%; flex-direction: column; overflow: hidden; }
-  .desktop-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; padding: 24px 24px 16px; }
+  .desktop-patient-card { display: flex; height: 100%; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+  .desktop-card-header { padding: clamp(14px, 1.5vw, 26px); }
+  .desktop-patient-card > * { flex-shrink: 0; }
   .desktop-card-back { display: none; }
   .desktop-card-patient { display: flex; align-items: center; gap: 14px; min-width: 0; }
-  .desktop-card-patient .patient-photo { width: 68px; height: 68px; min-width: 68px; border-radius: 13px; }
-  .desktop-card-patient h2 { overflow-wrap: anywhere; margin: 4px 0; font-size: 22px; line-height: 1.15; }
-  .desktop-card-patient p:last-child { margin: 0; color: var(--warm-muted); font-size: 12px; }
-  .desktop-card-badges { display: grid; justify-items: end; gap: 7px; }
-  .desktop-card-badges small { color: var(--warm-muted); font-size: 10px; white-space: nowrap; }
-  .desktop-card-context { display: flex; flex-wrap: wrap; gap: 7px; padding: 0 24px 16px; color: var(--warm-muted); font-size: 11px; }
-  .desktop-card-context span { padding: 5px 8px; border: 1px solid var(--warm-border); border-radius: 6px; background: var(--warm-secondary); }
-  .desktop-inline-warning { color: #efc689 !important; }
-  .desktop-card-tabs { display: flex; gap: 4px; padding: 0 16px; border-top: 1px solid var(--warm-border); border-bottom: 1px solid var(--warm-border); overflow-x: auto; }
-  .desktop-card-tabs button { min-height: 44px; padding: 0 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--warm-muted); font-size: 12px; white-space: nowrap; }
+  .desktop-card-patient .patient-photo { width: 150px; height: 150px; min-width: 150px; flex: none; border-radius: 16px; font-size: 42px; }
+  .desktop-card-patient h2 { overflow-wrap: anywhere; margin: 4px 0 8px; font-size: clamp(24px, 1.8vw, 28px); line-height: 1.15; }
+  .desktop-card-patient .desktop-card-facts, .desktop-clinical-status { margin: 6px 0 0; overflow-wrap: anywhere; color: var(--warm-muted); font-size: 16px; line-height: 1.4; }
+  .desktop-card-patient .patient-photo svg { width: 48px; height: 48px; }
+  .desktop-inline-warning { margin: 0 16px 12px; color: #efc689; font-size: 16px; }
+  .desktop-card-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 10px; border-block: 1px solid var(--warm-border); }
+  .desktop-card-tabs button { min-width: 0; min-height: 44px; padding: 6px 9px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--warm-muted); font-size: 16px; }
   .desktop-card-tabs button.active { border-bottom-color: var(--warm-accent); color: var(--warm-text); }
-  .desktop-card-content { flex: 1; min-height: 0; padding: 18px 22px 24px; overflow: auto; }
+  .desktop-card-content { flex: 1 0 auto; min-width: 0; padding: 18px clamp(14px, 1.2vw, 24px) 24px; overflow-wrap: anywhere; }
+  .desktop-card-number { margin-block-start: 20px; border-block-start: 1px solid var(--warm-border); }
+  .desktop-card-number summary { min-height: 44px; align-content: center; padding-block: 8px; cursor: pointer; }
+  .desktop-card-number code, .desktop-card-number small { display: block; margin: 6px 0; }
+  .desktop-card-number code { user-select: all; overflow-wrap: anywhere; }
+  .desktop-card-content .secondary, .desktop-card-content .quiet { min-height: 44px; font-size: 16px; }
+  .desktop-card-content .micro { line-height: 1.4; font-size: 14px; }
   .desktop-overview { display: grid; gap: 18px; }
-  .desktop-info-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .desktop-info-grid div { display: grid; gap: 4px; padding: 11px; border: 1px solid var(--warm-border); border-radius: 8px; background: var(--warm-secondary); }
-  .desktop-info-grid span, .desktop-overview-section h3 { color: var(--warm-muted); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
-  .desktop-info-grid strong { overflow-wrap: anywhere; font-size: 12px; }
+  .desktop-overview-section h3 { color: var(--warm-muted); font-size: 15px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
   .desktop-overview-section { padding-top: 4px; border-top: 1px solid var(--warm-border); }
   .desktop-overview-section h3 { margin: 10px 0 6px; }
-  .desktop-overview-section > p { margin: 0; line-height: 1.5; font-size: 13px; }
+  .desktop-overview-section > p { margin: 0; line-height: 1.5; font-size: 17px; }
+  .desktop-overview .patient-actions > summary { min-height: 44px; font-size: 16px; }
+  .desktop-card-content .feed-name, .desktop-card-content .work-name { font-size: 17px; }
   .desktop-overview .patient-actions { margin: 0; }
   .desktop-overview .belongings { margin-top: 8px; }
   .desktop-appointments, .desktop-history { display: grid; gap: 10px; min-width: 0; }
@@ -152,28 +160,27 @@
   .desktop-photo-frame { width: min(100%, 360px); aspect-ratio: 4 / 3; overflow: hidden; border: 1px solid var(--warm-border); border-radius: 12px; background: var(--warm-secondary); }
   .desktop-photo-frame .patient-photo { display: grid; width: 100%; height: 100%; place-items: center; border-radius: 0; }
   .desktop-photo-frame .patient-photo img { width: 100%; height: 100%; object-fit: cover; }
-  .desktop-photos h3 { margin: 4px 0 0; font-size: 14px; }
+  .desktop-photos h3 { margin: 4px 0 0; font-size: 18px; }
   .desktop-photos p { max-width: 420px; margin: 0; }
-  .desktop-empty-selection { display: grid; max-width: 300px; margin: auto; justify-items: center; gap: 8px; color: var(--warm-muted); text-align: center; }
+  .desktop-empty-selection { display: grid; max-width: 350px; margin: auto; padding: 16px; justify-items: center; gap: 8px; color: var(--warm-muted); text-align: center; }
   .desktop-empty-selection > span { color: var(--warm-accent); font-size: 28px; }
-  .desktop-empty-selection h2 { margin: 0; color: var(--warm-text); font-size: 18px; }
-  .desktop-empty-selection p { margin: 0; line-height: 1.5; font-size: 12px; }
+  .desktop-empty-selection h2 { margin: 0; color: var(--warm-text); font-size: 24px; }
+  .desktop-empty-selection p { margin: 0; line-height: 1.5; font-size: 16px; }
   .desktop-secondary { max-width: 920px; min-height: 100dvh; margin: 0 0 0 var(--desktop-sidebar-width); padding: 24px 32px 48px; box-sizing: border-box; }
   .desktop-secondary + .bottom-nav { display: none; }
   .mobile-workspace:not(.desktop-secondary) { display: none; }
   .bottom-nav { display: none; }
 }
 
-@media (min-width: 768px) and (max-width: 1199px) {
-  .desktop-sidebar { width: 208px; }
-  .desktop-patient-layout { grid-template-columns: minmax(0, 1fr); margin-left: 208px; padding: 16px; }
+@media (min-width: 1024px) and (max-width: 1199px) {
+  :root { --desktop-sidebar-width: 208px; }
+  .desktop-patient-layout { grid-template-columns: minmax(0, 1fr); padding: 16px; }
   .desktop-patient-list, .desktop-patient-card { height: 100%; }
   .desktop-card-header { position: relative; padding-top: 54px; }
-  .desktop-card-back { position: absolute; top: 12px; left: 16px; display: block; min-height: 30px; padding: 5px 8px; border: 1px solid var(--warm-border); border-radius: 7px; background: var(--warm-secondary); color: var(--warm-muted); font-size: 11px; }
+  .desktop-card-back { position: absolute; top: 12px; left: 16px; display: block; min-height: 40px; padding: 5px 8px; border: 1px solid var(--warm-border); border-radius: 7px; background: var(--warm-secondary); color: var(--warm-muted); font-size: 15px; }
   .desktop-has-selection .desktop-patient-list { display: none; }
   .desktop-patient-layout:not(.desktop-has-selection) .desktop-patient-card { display: none; }
-  .desktop-filters { grid-template-columns: minmax(160px, 1fr) 120px 130px; }
-  .desktop-secondary { margin-left: 208px; padding: 18px 22px 42px; }
+  .desktop-secondary { margin-left: var(--desktop-sidebar-width); padding: 18px 22px 42px; }
 }
 
 @media (min-width: 1200px) {

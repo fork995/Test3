@@ -51,6 +51,7 @@ export interface Patient {
   breed: string;
   gender: string;
   weight: string;
+  age?: { years: number; months: number; days: number };
   severity: string;
   cage: string;
   diagnoses: string;
@@ -178,12 +179,23 @@ export function normalizeBranches(raw: unknown[]): Branch[] {
         })),
     }));
 }
+// Only preserve the explicit age structure already accepted by the patient form.
+// Missing components are unknown, not zero. Do not infer age from admission dates.
+function patientAge(raw: unknown): Patient["age"] {
+  const { years, months, days } = obj(raw);
+  if (typeof years !== "number" || !Number.isInteger(years) || years < 0 || years > 99
+    || typeof months !== "number" || !Number.isInteger(months) || months < 0 || months > 11
+    || typeof days !== "number" || !Number.isInteger(days) || days < 0 || days > 30) return undefined;
+  return { years, months, days };
+}
 export function normalizePatients(raw: unknown[]): Patient[] {
   return raw
     .map(obj)
     .filter((o) => text(o.id))
     .map((o) => {
       const card = obj(o.card);
+      const nested = obj(o.patient);
+      const age = patientAge(o.age ?? (text(nested.id) === text(o.id) ? nested.age : undefined));
       const sheets = list(obj(card.treatment).sheets)
         .map(obj)
         .flatMap((s, i) => {
@@ -218,6 +230,7 @@ export function normalizePatients(raw: unknown[]): Patient[] {
         breed: describe(o.breed),
         gender: describe(o.gender),
         weight: text(o.weightKg),
+        ...(age ? { age } : {}),
         severity: describe(o.severity),
         cage: text(o.cageNumber),
         diagnoses:

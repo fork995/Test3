@@ -18,6 +18,7 @@ export interface ArchiveRecord {
 }
 export interface ArchiveQuery {
   search: string;
+  includeIds?: boolean; // Desktop search also matches card/patient identifiers.
   result: string;
   hospital: string;
   department: string;
@@ -88,7 +89,8 @@ export function archivePredicate(
     department = folded(q.department);
   return (r) =>
     (!needle ||
-      [r.name, r.owner, r.number].some((v) => folded(v).includes(needle))) &&
+      [r.name, r.owner, r.number].some((v) => folded(v).includes(needle)) ||
+      (q.includeIds === true && [r.id, r.patientId].some((v) => folded(v).includes(needle)))) &&
     (!q.result || r.result === q.result) &&
     (!q.hospital || r.hospital === q.hospital) &&
     (!department || folded(r.department).includes(department)) &&

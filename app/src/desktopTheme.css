@@ -1,0 +1,207 @@
+/* Desktop-only palette. The same surfaces keep their layout and behavior.
+   Do not assign colors to data swatches, photos, or saved prescription marks. */
+@media (min-width: 1024px) {
+  .app[data-desktop-theme="dark"] {
+    color-scheme: dark;
+    --warm-bg: #141518;
+    --warm-card: #1e2024;
+    --warm-secondary: #26292e;
+    --warm-surface: #30343a;
+    --warm-text: #f3f5f8;
+    --warm-muted: #b7bfcc;
+    --warm-border: #454c57;
+    --warm-accent: #fa9756;
+    --desktop-sidebar: #191b1f;
+    --desktop-selected: #3a2a22;
+    --desktop-divider: #343840;
+    --desktop-control-edge: #7a8493;
+    --desktop-on-accent: #20160f;
+    --desktop-positive: #a4e7bd;
+    --desktop-positive-bg: #20382c;
+    --desktop-warning: #ffda98;
+    --desktop-warning-bg: #3b2e20;
+    --desktop-warning-edge: #a67d4a;
+    --desktop-negative: #ffc0c6;
+    --desktop-negative-bg: #46292e;
+    --desktop-negative-edge: #ac6570;
+    --desktop-scrim: #08090bd1;
+    --desktop-shadow: #0a0c1080;
+  }
+  .app[data-desktop-theme="light"] {
+    color-scheme: light;
+    --warm-bg: #f3f6fb;
+    --warm-card: #fff;
+    --warm-secondary: #f6f9fd;
+    --warm-surface: #eaf0f8;
+    --warm-text: #17263a;
+    --warm-muted: #495a71;
+    --warm-border: #d3deeb;
+    --warm-accent: #1c59b7;
+    --desktop-sidebar: #fff;
+    --desktop-selected: #e5efff;
+    --desktop-divider: #e4ecf6;
+    --desktop-control-edge: #77889e;
+    --desktop-on-accent: #fff;
+    --desktop-positive: #126044;
+    --desktop-positive-bg: #e2f5e9;
+    --desktop-warning: #704300;
+    --desktop-warning-bg: #fff1d2;
+    --desktop-warning-edge: #a77728;
+    --desktop-negative: #9c2638;
+    --desktop-negative-bg: #fce9ec;
+    --desktop-negative-edge: #be5b6b;
+    --desktop-scrim: #172a459e;
+    --desktop-shadow: #23375032;
+  }
+
+  /* Rebind aliases here: custom properties inherited from :root already resolve
+     to the mobile palette unless the aliases themselves are overridden. */
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) {
+    --muted: var(--warm-muted);
+    --surface: var(--warm-card);
+    --line: var(--warm-border);
+    --green: var(--warm-accent);
+    --accent: var(--warm-accent);
+    --warm-hover: var(--desktop-selected);
+    --desktop-grid-empty: var(--warm-bg);
+    min-height: 100dvh;
+    background: var(--warm-bg);
+    color: var(--warm-text);
+    accent-color: var(--warm-accent);
+  }
+
+  /* Native controls inherit color-scheme from the same boundary. */
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(input:not([type="checkbox"], [type="radio"], [type="color"]), select, textarea) {
+    background-color: var(--warm-secondary);
+    border-color: var(--desktop-control-edge);
+    color: var(--warm-text);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(input, textarea)::placeholder { color: var(--warm-muted); opacity: 1; }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(select > option, select > optgroup) { background: var(--warm-card); color: var(--warm-text); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(input[type="checkbox"], input[type="radio"], progress) { accent-color: var(--warm-accent); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) ::selection { background: var(--desktop-selected); color: var(--warm-text); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.primary, .desktop-primary-button, .desktop-brand-mark, .brand-icon) {
+    background: var(--warm-accent);
+    border-color: var(--warm-accent);
+    color: var(--desktop-on-accent);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.quiet, .brand small, .brand-light, .connect-page footer) { color: var(--warm-muted); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.secondary, .icon-button, .desktop-icon-button, .desktop-card-back) { border-color: var(--desktop-control-edge); }
+
+  /* Sidebar, list, selected patient, tabs and desktop settings. */
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .desktop-sidebar { background: var(--desktop-sidebar); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.desktop-nav button.active, .category-tabs button.active, .view-switch button.active,
+    .work-view-filter button.active, .compact-feed-filters button.active, .result-status-options button.active) {
+    background: var(--desktop-selected);
+    border-color: var(--warm-accent);
+    color: var(--warm-text);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .desktop-patients-table td { border-bottom-color: var(--desktop-divider); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .desktop-patients-table tbody tr.selected { background: var(--desktop-selected); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .desktop-patients-table tbody tr:focus-visible {
+    outline: 2px solid var(--warm-accent);
+    outline-offset: -2px;
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .desktop-card-tabs button.active { color: var(--warm-accent); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .desktop-theme-setting { border-top-color: var(--warm-accent); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .ward-hours :is(button[aria-pressed="true"], .ward-picker[data-active="true"]) {
+    background: var(--warm-accent);
+    color: var(--desktop-on-accent);
+  }
+
+  /* Archive, measurements and worklist surfaces inherited from the mobile UI. */
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.patient-card, .empty, .time-settings, .section-toggle, .patient-group,
+    .group-heading, .group-collapse, .tags span, .feed-category, .status-badge, .undefined-status) {
+    background: var(--warm-card);
+    border-color: var(--warm-border);
+    color: var(--warm-text);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.archive-row, .archive-prescription, .archive-event, .feed-card, .work-item):hover {
+    background-color: var(--desktop-selected);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .feed-card {
+    background-color: var(--warm-card);
+    border-block-color: var(--warm-border);
+    border-right-color: var(--warm-border);
+    color: var(--warm-text);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.diagnosis, .loading, .empty, .time-settings summary, .group-patient > span, .group-pending,
+    .feed-time, .feed-category, .field-label, .feed-instruction, .feed-interval, .feed-comment, .feed-history,
+    .feed-empty, .pager > span, .result-time, .grid-note, .grid-head small, .name-cell .micro, .grid-clinical) {
+    color: var(--warm-muted);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.group-patient, .clinical-fields b, .section-toggle > span:last-child) { color: var(--warm-text); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .spinner { border-color: var(--warm-border); border-top-color: var(--warm-accent); }
+
+  /* Semantic colors are independent of the chosen accent. The original
+     severity stripe, rendered color fields and form color choices remain intact. */
+  .app[data-desktop-theme="light"] .severity-known { color: var(--warm-text) !important; }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.desktop-status-active, .status-badge.executed, .save-notice) {
+    background: var(--desktop-positive-bg);
+    color: var(--desktop-positive);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.desktop-status-inactive, .test3-read-only) {
+    background: var(--warm-surface);
+    color: var(--warm-text);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.desktop-status-unknown, .notice, .auth-expiry-warning, .schedule-alert,
+    .schedule-clarification.has-issues h2, .ward-hours .ward-past) {
+    background: var(--desktop-warning-bg);
+    border-color: var(--desktop-warning-edge);
+    color: var(--desktop-warning);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.status-badge.not-executed, .past-block.has-overdue .time-toggle, .error, .danger) {
+    background: var(--desktop-negative-bg);
+    border-color: var(--desktop-negative-edge);
+    color: var(--desktop-negative);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.work-mark.executed, .overview-cell[data-status="done"]) { color: var(--desktop-positive); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.danger-text, .desktop-state-error, .work-mark.not-executed,
+    .overview-cell[data-status="overdue"], .tags [data-status="overdue"]) { color: var(--desktop-negative); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.warning, .work-mark.unknown, .desktop-inline-warning, .feed-reason,
+    .feed-warning, .work-warning-icon, .overview-cell small, .schedule-clarification .work-row-top time) {
+    color: var(--desktop-warning);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .schedule-clarification.has-issues { border-color: var(--desktop-warning-edge); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .ward-sync::before { background: var(--desktop-positive); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .ward-sync[data-stale="true"]::before { background: var(--desktop-warning); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .save-notice { padding: 3px 9px; border-radius: 6px; }
+
+  /* The wide treatment table scrolls within its own viewport. It must not
+     increase the track width or push tabs and toolbar past the card edge. */
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .desktop-appointments {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Grid cell fill remains API-provided; the opaque symbol plate keeps each
+     ✓ / × / ? legible over arbitrary solid colors or gradients. */
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .hour-cell[data-unpainted] {
+    background: var(--desktop-grid-empty);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .grid-head .current { background: var(--desktop-selected); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .hour-cell.current { box-shadow: inset 0 0 0 2px var(--warm-accent); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .hour-cell :is(.cell-status, .grid-cell-clinical, small) {
+    background: var(--warm-card);
+    color: var(--warm-text);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .hour-cell.done .cell-status { color: var(--desktop-positive); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .hour-cell.missed .cell-status { color: var(--desktop-negative); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .hour-cell.unknown .cell-status,
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .hour-cell .cell-status[data-sign="?"] { color: var(--desktop-warning); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .hour-cell .cell-status[data-sign="—"] { color: var(--warm-muted); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .grid-expand { background: var(--warm-secondary); border-color: var(--desktop-control-edge); box-shadow: none; }
+
+  /* A top-layer dialog stays within .app in the DOM. */
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.bottom-sheet, .ward-dropdown, .feed-extra-panel, .prescription-options) {
+    box-shadow: 0 12px 36px var(--desktop-shadow);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .bottom-sheet::backdrop { background: var(--desktop-scrim, #101623b3); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.result-detail, .patient-photo-preview) { background: var(--warm-secondary); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) :is(.result-delete, .result-paint, .swatch) { border-color: var(--warm-border); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .bottom-sheet summary {
+    color: var(--warm-accent);
+  }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .sheet-handle { background: var(--desktop-control-edge); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .patient-photo-preview.empty { color: var(--warm-accent); }
+  .app:is([data-desktop-theme="dark"], [data-desktop-theme="light"]) .palette-swatch[aria-pressed="true"] { outline-color: var(--warm-accent); }
+}

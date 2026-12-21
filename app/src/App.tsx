@@ -10,6 +10,7 @@ import { type Source } from "./source";
 import { createDemoSession, createSessionApi } from "./session";
 import { ApiError, safeError } from "./api";
 import { Workspace } from "./Workspace";
+import { useDesktopAppearance } from "./desktopAppearance";
 import { ErrorBox } from "./ui";
 import {
   authImportRequested,
@@ -51,6 +52,7 @@ function expiredSessionMessage(origin: AuthOrigin) {
 }
 
 export function App() {
+  const desktopAppearance = useDesktopAppearance();
   const [session, setSession] = useState<{
     source: Source;
     branches: Branch[];
@@ -213,7 +215,7 @@ export function App() {
     };
   }, [session?.source]);
   return (
-    <div className="app">
+    <div className="app" data-desktop-theme={desktopAppearance?.theme}>
       {restoreState.status === "restoring" ? (
         <main className="connect-page">
           <section className="panel connect-card" role="status">
@@ -273,6 +275,7 @@ export function App() {
             </p>
           )}
           <Workspace
+            desktopAppearance={desktopAppearance}
             source={session.source}
             branches={session.branches}
             initialTab={session.startOnPatients ? "patients" : undefined}

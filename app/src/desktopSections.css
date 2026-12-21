@@ -1,0 +1,47 @@
+/* The desktop sidebar is fixed: secondary sections share the normal document
+   flow, not a second mobile/desktop instance or a second scroll container. */
+@media (min-width: 1024px) {
+  .desktop-shell.desktop-shell-nav-only { min-height: 0; }
+  .workspace.desktop-secondary {
+    min-width: 0;
+    width: auto;
+    max-width: 1280px;
+    margin-inline: var(--desktop-sidebar-width) auto;
+    padding: 24px clamp(20px, 2.5vw, 44px) 48px;
+    font-size: 16px;
+  }
+  .app:has(.desktop-sidebar.is-collapsed) > :is(.desktop-secondary, .test3-read-only) { margin-left: 76px; }
+  .app > .test3-read-only:has(~ .desktop-shell) {
+    margin-left: var(--desktop-sidebar-width);
+    padding: 8px 24px;
+    min-height: 36px;
+    font-size: 14px;
+    line-height: 19px;
+  }
+  .app > .test3-read-only ~ .desktop-shell-patients,
+  .app > .test3-read-only ~ .desktop-shell-patients .desktop-patient-layout {
+    height: calc(100dvh - 36px);
+    min-height: 0;
+  }
+  .desktop-secondary :is(.page-title h1, .general-feed-heading h1) { font-size: clamp(24px, 2vw, 28px); }
+  .desktop-secondary :is(.panel h2, .archive-row strong, .work-group-heading h2) { font-size: 20px; }
+  .desktop-secondary :is(label, select, input, button, .archive-owner) { font-size: 16px; }
+  .desktop-secondary :is(.micro, .read-badge, .ward-sync, .archive-row small) { font-size: 14px; }
+  .desktop-secondary :is(input:not([type=checkbox]), select, button) { max-width: 100%; }
+  .desktop-secondary select { min-width: 0; }
+  .desktop-secondary .general-feed-heading { flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+  .desktop-secondary .desktop-feed-refresh { min-height: 44px; padding-inline: 16px; }
+  .desktop-secondary .desktop-feed-empty p { margin-bottom: 0; }
+  .desktop-secondary .archive-screen :is(.archive-search, .archive-list) { margin-top: 16px; }
+  .desktop-secondary .archive-list { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); }
+  .desktop-secondary .archive-row { min-height: 88px; }
+  .desktop-secondary .archive-search { padding: 16px; }
+  .desktop-secondary .archive-filters summary { padding-block: 10px; }
+  .desktop-secondary[data-section=settings] { display: grid; align-content: start; gap: 16px; }
+  .desktop-secondary[data-section=settings] > .panel { margin-block: 0; min-width: 0; }
+  @media (min-width: 1366px) {
+    .desktop-secondary[data-section=settings] { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+    .desktop-secondary[data-section=settings] > :not(.panel),
+    .desktop-secondary[data-section=settings] > [aria-label="Выбор отделения"] { grid-column: 1/-1; }
+  }
+}

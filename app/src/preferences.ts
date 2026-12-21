@@ -77,3 +77,24 @@ export function saveDepartmentPreference(
 ): boolean {
   return writePreferences({ ...readPreferences(demo), department }, demo);
 }
+
+// This is a separate, nonclinical browser preference. No data or session fields.
+export const DESKTOP_THEME_KEY = "clevervet.mobile.test3.desktop-theme.v1";
+export type DesktopTheme = "dark" | "light";
+
+export function readDesktopTheme(): DesktopTheme {
+  try {
+    return localStorage.getItem(DESKTOP_THEME_KEY) === "light" ? "light" : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+export function saveDesktopTheme(theme: DesktopTheme): boolean {
+  try {
+    localStorage.setItem(DESKTOP_THEME_KEY, theme === "light" ? "light" : "dark");
+    return true;
+  } catch {
+    return false;
+  }
+}

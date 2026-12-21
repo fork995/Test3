@@ -45,3 +45,6 @@ import "./patientHero.css";
 
 import "./ward.css";
 import "./appointment.css";
+
+import "./desktopSections.css";
+import "./desktopTheme.css";

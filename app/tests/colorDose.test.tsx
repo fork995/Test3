@@ -6,7 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../src/App";
 import { Grid } from "../src/Grid";
-import { cellFill, cellRevisions } from "../src/cellAppearance";
+import { cellFill, cellPaint, cellRevisions } from "../src/cellAppearance";
 import {
   CATEGORIES,
   normalizeChains,
@@ -488,4 +488,26 @@ it("confirmed palette matches original enum exactly and does not constrain revis
   raw.elements[0].color = "#13579b";
   const index = indexChains(normalizeChains([raw]))[0];
   expect(cellFill(cellRevisions(index, AT, "UTC"))).toBe("#13579b");
+});
+
+it("lets the desktop theme recolor only genuinely blank cells, not prescriptions saved with the legacy empty color", async () => {
+  const raw = rawChain("MONITORING");
+  raw.elements[0].color = EMPTY;
+  raw.elements[0].endDate = iso(AT + H);
+  const index = indexChains(normalizeChains([raw]))[0];
+  const saved = cellRevisions(index, AT, "UTC");
+  const blank = cellRevisions(index, AT + H, "UTC");
+  expect(cellPaint(saved)).toBe(EMPTY);
+  expect(cellPaint(blank)).toBeUndefined();
+  // Both still use the same literal in the existing mobile CSS.
+  expect(cellFill(saved)).toBe(EMPTY);
+  expect(cellFill(blank)).toBe(EMPTY);
+  await act(async () => root.render(
+    <Grid indexes={[index]} start={AT} end={AT + 2 * H} now={AT} zone="UTC" onSelect={() => {}} />,
+  ));
+  const [savedCell, blankCell] = container.querySelectorAll<HTMLButtonElement>(".hour-cell");
+  expect(savedCell.style.getPropertyValue("--cell-fill")).toBe(EMPTY);
+  expect(blankCell.style.getPropertyValue("--cell-fill")).toBe(EMPTY);
+  expect(savedCell.hasAttribute("data-unpainted")).toBe(false);
+  expect(blankCell.hasAttribute("data-unpainted")).toBe(true);
 });
