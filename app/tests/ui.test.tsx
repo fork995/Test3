@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { stubWriteFetch } from "./writeAccessFixture";
 import { it, expect, beforeEach, afterEach, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "../src/App";
+import { saveSession } from "../src/authSession";
 import { GRID_HOUR } from "../src/Grid";
 import { workChains } from "./workFixtures";
 import { T, rawPatients, rawChains, branches } from "./fixtures";
@@ -14,9 +16,7 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => Promise.reject(new Error("Live requests forbidden in tests"))),
+  stubWriteFetch(vi.fn(() => Promise.reject(new Error("Live requests forbidden in tests"))),
   );
   HTMLDialogElement.prototype.showModal = function () {
     this.setAttribute("open", "");
@@ -72,9 +72,7 @@ async function changeSelect(select: HTMLSelectElement, value: string) {
 }
 function realMock(chains: unknown = workChains()) {
   const calls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
       calls.push(url);
       expect(options.method).toBe("GET");
       expect(url).not.toContain("MOCK_VALUE");
@@ -129,6 +127,56 @@ it("groups current feed by patient with collapsed photo rows and opens a prescri
   await click(item!);
   expect(container.querySelector("dialog[open]")).not.toBeNull();
 });
+it("keeps the selected hour and patient context across card tabs and back to the department", async () => {
+  await openDemo();
+  const active = () => container.querySelector(".bottom-nav [aria-current=page]")?.textContent;
+  expect(active()).toBe("Общая лента");
+  await click(container.querySelector(".ward-next")!);
+  await click(container.querySelector(".next-block .compact-feed-patient-toggle")!);
+  const photo = container.querySelector(".next-block .patient-photo img")?.getAttribute("src");
+  expect(photo).toBeTruthy();
+  await click(container.querySelector(".next-block .work-card-link")!);
+  expect(active()).toBe("Лента");
+  expect(container.querySelector(".patient-hero-photo img")?.getAttribute("src")).toBe(photo);
+  expect(container.querySelector(".ward-next")?.getAttribute("aria-pressed")).toBe("true");
+  expect(container.querySelector(".ward-create")).not.toBeNull();
+  const picker = container.querySelector<HTMLSelectElement>(".ward-picker select")!;
+  const choice = [...picker.options].find(option => option.textContent?.startsWith("15:00"))!;
+  await changeSelect(picker, choice.value);
+  expect(container.querySelector(".work-group-heading")?.textContent).toContain("15:00");
+  await nav("Сетка");
+  expect(active()).toBe("Сетка");
+  expect(container.querySelector(".live-grid .grid-scroll")).not.toBeNull();
+  expect(container.querySelector(".bottom-nav .ward-create")).not.toBeNull();
+  await nav("История");
+  expect(active()).toBe("История");
+  expect(container.querySelector(".work-history .time-toggle")?.getAttribute("aria-expanded")).toBe("true");
+  expect(container.querySelector(".work-history .work-item")).not.toBeNull();
+  await nav("Лента");
+  expect(container.querySelector<HTMLSelectElement>(".ward-picker select")?.value).toBe(choice.value);
+  await nav("Отделение");
+  expect(active()).toBe("Общая лента");
+  expect(container.querySelector(".ward-create")).toBeNull();
+  expect(container.querySelector(".next-block .compact-feed-patient-toggle")?.getAttribute("aria-expanded")).toBe("true");
+  expect(fetch).not.toHaveBeenCalled();
+});
+it("keeps the selected shift, resets the missed-only filter on return to now, and offers one later filter", async () => {
+  await openDemo();
+  const day = container.querySelector(".ward-days summary")!.textContent;
+  const menu = container.querySelector<HTMLDetailsElement>(".ward-category")!;
+  menu.open = true;
+  await click(button("Пропущенные", menu));
+  expect(menu.open).toBe(false);
+  expect(container.querySelector(".ward-past")?.getAttribute("aria-pressed")).toBe("true");
+  await click(container.querySelector(".ward-now")!);
+  expect(container.querySelector(".ward-reset")).toBeNull();
+  await click(container.querySelector(".current-block .work-card-link")!);
+  await changeSelect(container.querySelector<HTMLSelectElement>(".ward-picker select")!, "later");
+  expect(container.querySelectorAll(".ward-category")).toHaveLength(1);
+  expect(container.querySelectorAll(".later-block .work-group-heading").length).toBeGreaterThan(1);
+  expect(container.querySelector(".ward-days summary")?.textContent).toBe(day);
+  expect(fetch).not.toHaveBeenCalled();
+});
 it("photo navigation preserves the expanded patient after returning to the general feed", async () => {
   await openDemo(); await nav("Общая лента");
   const group = container.querySelector(".current-block .compact-feed-patient")!;
@@ -139,7 +187,7 @@ it("photo navigation preserves the expanded patient after returning to the gener
   const title = container.querySelector(".compact-day")!.textContent;
   await click(group.querySelector(".compact-feed-patient-photo")!);
   expect(toggle.getAttribute("aria-expanded")).toBe("true");
-  await nav("Общая лента");
+  await nav("Отделение");
   expect(container.querySelector(".compact-day")!.textContent).toBe(title);
   expect(container.querySelector(".current-block .compact-feed-patient-toggle")?.getAttribute("aria-expanded")).toBe("true");
   expect(container.querySelector(".current-block .work-item")).not.toBeNull();
@@ -152,16 +200,19 @@ it.each(["current", "next", "overdue", "later"] as const)("photo opens the corre
   patients[1].weightKg = 9.9;
   const data = [8,10,11,12].map(hour => ({id:`chain-${hour}`,name:`Учебное ${hour}`,type:"MONITORING",elements:[{id:`rev-${hour}`,dates:{start:T(18,hour),periodicity:0},results:[]}]}));
   const calls: string[] = [];
-  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
     calls.push(url); expect(options.method).toBe("GET");
     const records = url.includes("/c2/") ? data.map(chain => ({...chain, name: `${chain.name} · карта 2`})) : data;
     return Response.json(url.endsWith("/branches") ? branches : url.endsWith("/patients") ? patients : records);
   }));
   await connect();
-  let scope: Element;
-  if (bucket === "overdue") { scope = container.querySelector(".past-block")!; await click(scope.querySelector(".time-toggle")!); }
-  else if (bucket === "later") { scope = container.querySelector(".later-block")!; await click(scope.querySelector(".time-toggle")!); }
-  else scope = container.querySelector(bucket === "current" ? ".current-block" : ".next-block")!;
+  async function showBucket() {
+    if (bucket === "overdue") await click(container.querySelector(".ward-past")!);
+    if (bucket === "next") await click(container.querySelector(".ward-next")!);
+    if (bucket === "later") await changeSelect(container.querySelector<HTMLSelectElement>(".ward-picker select")!, "later");
+    return container.querySelector(`.${bucket === "overdue" ? "past" : bucket}-block`)!;
+  }
+  const scope = await showBucket();
   const groups = [...scope.querySelectorAll(".compact-feed-patient")];
   expect(groups).toHaveLength(2);
   const second = groups[1];
@@ -177,16 +228,26 @@ it.each(["current", "next", "overdue", "later"] as const)("photo opens the corre
   await click(button("Сетка", container.querySelector(".view-switch")!));
   expect(container.querySelector(".grid-body")?.textContent).toContain("карта 2");
   expect(calls).toHaveLength(before);
-  await nav("Общая лента");
+  await nav("Отделение");
   expect(container.querySelector(".general-feed-heading h1")?.textContent).toBe("Общая лента");
-  if (bucket === "overdue") await click(container.querySelector(".past-block .time-toggle")!);
-  if (bucket === "later") await click(container.querySelector(".later-block .time-toggle")!);
-  const returnedScope = container.querySelector(bucket === "overdue" ? ".past-block" : bucket === "later" ? ".later-block" : bucket === "next" ? ".next-block" : ".current-block")!;
+  const returnedScope = await showBucket();
   const returnedToggle = returnedScope.querySelectorAll(".compact-feed-patient-toggle")[1];
   await click(returnedToggle);
   expect(returnedToggle.getAttribute("aria-expanded")).toBe("true");
   expect(container.querySelector(".individual-workspace")).toBeNull();
   expect(returnedToggle.closest(".compact-feed-patient")?.querySelector(".work-item")?.textContent).toContain("карта 2");
+  expect(container.textContent).not.toContain("В выборке за смену");
+  const secondGroup = returnedToggle.closest(".compact-feed-patient")!;
+  expect(secondGroup.querySelector('[data-pinned="true"]')?.textContent).toContain("9.9 кг");
+  await click(secondGroup.querySelector(".work-item")!);
+  expect(container.querySelector("#detail-title")?.textContent).toContain("карта 2");
+  const header = container.querySelector(".appointment-details .sheet-header")!;
+  expect(header.textContent).toContain("Одинаковое имя");
+  expect(header.textContent).toContain("9.9 кг");
+  expect(header.querySelector(".appointment-stamp strong")?.textContent).toBe(
+    { current: "10:00", next: "11:00", overdue: "08:00", later: "12:00" }[bucket],
+  );
+  expect(calls).toHaveLength(before);
 });
 
 it("Tranexam yellow every 8 hours appears at 15:00 Moscow while different result colors stay in history", async () => {
@@ -297,6 +358,7 @@ it("missing revision color does not filter current or next-hour schedules", asyn
   expect(current.querySelector(".work-item")?.textContent).toContain(
     "Synthetic without color",
   );
+  await click(container.querySelector(".ward-next")!);
   expect(
     container.querySelector(".next-block .compact-feed-patient-toggle"),
   ).not.toBeNull();
@@ -327,6 +389,7 @@ it("at 10:31 the API worklist shows hourly current 10:00 and next 11:00 without 
   expect(current.querySelector(".work-item")?.textContent).toContain(
     "Запланировано, без отметки",
   );
+  await click(container.querySelector(".ward-next")!);
   await click(container.querySelector(".next-block .compact-feed-patient-toggle")!);
   expect(
     container.querySelector(".next-block .work-item time")?.textContent,
@@ -359,6 +422,7 @@ it("zero with an exact mark is done, has no repeated work, and preserves history
   expect(
     container.querySelector(".current-block .compact-feed-patient-toggle"),
   ).toBeNull();
+  await click(container.querySelector(".ward-next")!);
   expect(
     container.querySelector(".next-block .compact-feed-patient-toggle"),
   ).toBeNull();
@@ -392,8 +456,9 @@ it("zero with an exact mark is done, has no repeated work, and preserves history
 it("opens a compact time-first worklist with collapsed patient rows and honest incomplete warning", async () => {
   const calls = realMock();
   await connect();
+  expect(container.querySelector(".ward-now")?.getAttribute("aria-pressed")).toBe("true");
   expect(container.querySelector(".current-block h2")?.textContent).toContain(
-    "Сейчас · 08:00",
+    "08:00",
   );
   expect(
     container.querySelectorAll(".current-block .compact-feed-patient-toggle"),
@@ -430,6 +495,7 @@ it("shows exact next-hour time, dose, route, concentration, instruction and solu
     /weightKg|viewMode|parentId|4.2|Ожидает|единицы не указаны/,
   );
   expect(patient.textContent).toContain("15 мл/ч");
+  await click(container.querySelector(".ward-next")!);
   await click(container.querySelector(".next-block .compact-feed-patient-toggle")!);
   expect(
     container.querySelector(".next-block .work-item")?.textContent,
@@ -468,6 +534,7 @@ it("global category filters apply to every patient's current and next-hour group
   expect(
     container.querySelector(".current-block .work-item")?.textContent,
   ).not.toContain("5 мг");
+  await click(container.querySelector(".ward-next")!);
   expect(
     container.querySelector(".next-block .compact-feed-patient-toggle"),
   ).toBeNull();
@@ -551,9 +618,7 @@ it("monitoring comments remain readable in history without invented units", asyn
   ).toContain("38.7");
 });
 it("partial API failures keep successful patients usable and do not claim full success", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
+  stubWriteFetch(vi.fn(
       async (url: string) =>
         new Response(
           JSON.stringify(
@@ -606,9 +671,7 @@ it("refresh removes a newly marked task, keeps other tasks, expansion and scroll
   let updated = false;
   let resolve!: (r: Response) => void;
   const calls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
+  stubWriteFetch(vi.fn(async (url: string) => {
       calls.push(url);
       if (url.endsWith("/branches"))
         return new Response(JSON.stringify(branches));
@@ -650,9 +713,7 @@ it("refresh removes a newly marked task, keeps other tasks, expansion and scroll
 it("a failed department refresh remains retryable and never advances the successful timestamp", async () => {
   let fail = false;
   const calls: string[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
+  stubWriteFetch(vi.fn(async (url: string) => {
       calls.push(url);
       if (fail) return new Response("", { status: 500 });
       return new Response(
@@ -815,7 +876,7 @@ it("loaded medical records are reused through all view/tab switches and scrollin
     scroll.dispatchEvent(new Event("scroll", { bubbles: true }));
   });
   await click(button("Лента", container.querySelector(".view-switch")!));
-  await nav("Общая лента");
+  await nav("Отделение");
   await nav("Настройки");
   await nav("Общая лента");
   expect(calls).toHaveLength(4);
@@ -823,9 +884,7 @@ it("loaded medical records are reused through all view/tab switches and scrollin
 });
 it("401 expires connection and cleans all loaded groups", async () => {
   let n = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
+  stubWriteFetch(vi.fn(
       async () =>
         new Response(JSON.stringify(++n === 1 ? branches : []), {
           status: n === 1 ? 200 : 401,
@@ -838,18 +897,14 @@ it("401 expires connection and cleans all loaded groups", async () => {
   expect(container.querySelector(".work-patient")).toBeNull();
 });
 it("CORS/network TypeError has no raw private message and 403 can be retried at login", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => {
+  stubWriteFetch(vi.fn(async () => {
       throw new TypeError("MOCK_PRIVATE_DATA");
     }),
   );
   await connect();
   expect(container.textContent).toContain("Возможные причины: CORS, сеть, TLS");
   expect(container.innerHTML).not.toContain("MOCK_PRIVATE_DATA");
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => new Response("", { status: 403 })),
+  stubWriteFetch(vi.fn(async () => new Response("", { status: 403 })),
   );
   (container.querySelector("#jwt") as HTMLInputElement).value = "MOCK_VALUE";
   await act(async () => {
@@ -885,9 +940,7 @@ it("shift navigation uses real boundaries rather than opening minutes", async ()
 it("progress remains loading until every queued patient has settled", async () => {
   const waits = new Map<string, (response: Response) => void>();
   let chainCalls = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
       if (url.endsWith("/branches"))
         return new Response(JSON.stringify(branches));
       if (url.endsWith("/patients"))
@@ -924,9 +977,7 @@ it("progress remains loading until every queued patient has settled", async () =
 });
 it("a 48-hour actual sheet is available in the grid with horizontal virtualization", async () => {
   let calls = 0;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
+  stubWriteFetch(vi.fn(async (url: string) => {
       calls++;
       const patients = rawPatients(1);
       patients[0].card.treatment.sheets = [
@@ -987,6 +1038,113 @@ it("details show the selected revision without the removed revision-history cont
   expect(fetch).toHaveBeenCalledTimes(4);
 });
 
+it("allows the first refresh after restoring a session directly to Patients", async () => {
+  const expiry = Date.now() + 3_600_000;
+  const payload = btoa(JSON.stringify({ exp: Math.floor(expiry / 1000) })).replace(/=+$/, "");
+  saveSession(`synthetic.${payload}.not-a-signature`, expiry);
+  const calls = realMock([{
+    id: "cold-start-chain",
+    name: "Synthetic cold start",
+    type: "MONITORING",
+    elements: [{ id: "cold-start-entry", dates: { start: T(18, 8), periodicity: 0 }, results: [] }],
+  }]);
+  await render();
+
+  const cards = container.querySelectorAll(".patient-card");
+  expect(cards).toHaveLength(2);
+  expect(container.querySelector(".general-feed-heading")).toBeNull();
+  const summary = () => container.querySelector('.patient-card [aria-label="Почасовая сводка"]')!.textContent;
+  expect(summary()).toContain("Сейчас: …");
+  const refresh = container.querySelector<HTMLButtonElement>(
+    '.patient-home-header [aria-label="Обновить пациентов"]',
+  )!;
+  expect(refresh.disabled).toBe(false);
+
+  const before = calls.length;
+  await act(async () => refresh.click());
+  expect(calls.slice(before).filter((url) => url.endsWith("/patients"))).toHaveLength(1);
+  expect(calls.slice(before).filter((url) => !url.endsWith("/patients"))).toHaveLength(2);
+  expect(summary()).toContain("Сейчас: 1");
+  expect(summary()).toContain("След. час:");
+  expect(summary()).not.toContain("…");
+  expect(container.querySelector(".general-feed-heading")).toBeNull();
+});
+
+it("refreshes both hourly counters directly from the Patients screen", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse(T(18, 10, 31)));
+  const raw = [10, 11].map((hour) => ({
+    id: `test-chain-${hour}`,
+    name: `Synthetic ${hour}`,
+    type: "MONITORING",
+    elements: [{
+      id: `test-entry-${hour}`,
+      dates: { start: T(18, hour), periodicity: 0 },
+      endDate: T(18, hour + 1),
+      results: [] as { id: string; hour: string; status: string }[],
+    }],
+  }));
+  const calls = realMock(raw);
+  await connect();
+  await nav("Пациенты");
+
+  const counters = () => container.querySelector(
+    '.patient-card [aria-label="Почасовая сводка"]',
+  )!.textContent;
+  expect(counters()).toContain("Сейчас: 1");
+  expect(counters()).toContain("След. час: 1");
+
+  const before = calls.length;
+  raw.forEach((chain, index) => {
+    chain.elements[0].results = [{
+      id: `test-mark-${index}`, hour: T(18, 10 + index), status: "NOT_EXECUTED",
+    }];
+  });
+  await click(container.querySelector('.patient-home-header [aria-label="Обновить пациентов"]')!);
+
+  const refreshCalls = calls.slice(before);
+  expect(refreshCalls.filter((url) => url.endsWith("/patients"))).toHaveLength(1);
+  expect(refreshCalls.some((url) => !url.endsWith("/patients"))).toBe(true);
+  expect(counters()).toContain("Сейчас: 0");
+  expect(counters()).toContain("След. час: 0");
+  expect(container.querySelector(".general-feed-heading")).toBeNull();
+});
+
+it("keeps the Patients cards and unlocks refresh after a failed request without starting overlapping refreshes", async () => {
+  realMock();
+  const originalFetch = globalThis.fetch;
+  let finishRequest!: (response: Response) => void;
+  let patientRequests = 0;
+  let hold = false;
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
+    if (url.endsWith("/patients")) {
+      patientRequests++;
+      if (hold) return new Promise<Response>((resolve) => { finishRequest = resolve; });
+    }
+    return originalFetch(url, options);
+  }));
+  await connect();
+  await nav("Пациенты");
+  const refresh = container.querySelector<HTMLButtonElement>(
+    '.patient-home-header [aria-label="Обновить пациентов"]',
+  )!;
+  const before = patientRequests;
+  const cards = container.querySelectorAll(".patient-card").length;
+  expect(cards).toBeGreaterThan(0);
+
+  hold = true;
+  await act(async () => { refresh.click(); refresh.click(); });
+  expect(refresh.disabled).toBe(true);
+  expect(patientRequests).toBe(before + 1);
+  hold = false;
+  await act(async () => finishRequest(new Response(null, { status: 500 })));
+  expect(container.querySelectorAll(".patient-card")).toHaveLength(cards);
+  expect(refresh.disabled).toBe(false);
+
+  await act(async () => refresh.click());
+  expect(patientRequests).toBe(before + 2);
+  expect(container.querySelectorAll(".patient-card")).toHaveLength(cards);
+});
+
 it("rounded zero-window assignment moves from next hour to done and the patient counters reuse cached data", async () => {
   vi.spyOn(Date, "now").mockReturnValue(Date.parse(T(18, 10, 31)));
   const raw = [
@@ -1007,6 +1165,7 @@ it("rounded zero-window assignment moves from next hour to done and the patient 
   ];
   const calls = realMock(raw);
   await connect();
+  await click(container.querySelector(".ward-next")!);
   const next = container.querySelector(".next-block")!;
   await click(next.querySelector(".compact-feed-patient-toggle")!);
   expect(next.querySelector(".work-item time")?.textContent).toBe("11:00");
@@ -1022,6 +1181,7 @@ it("rounded zero-window assignment moves from next hour to done and the patient 
   expect(counters.querySelector('[data-status="planned"]')).not.toBeNull();
   await nav("Общая лента");
   expect(calls.length).toBe(beforeNavigation);
+  await click(container.querySelector(".ward-next")!);
   raw[0].elements[0].results = [
     { id: "mark", hour: T(18, 11), status: "NOT_EXECUTED" },
   ];
@@ -1065,6 +1225,7 @@ it("inactive editions do not trigger clarification; their stored data remain ins
   expect(
     container.querySelector(".current-block .compact-feed-patient-toggle"),
   ).toBeNull();
+  await click(container.querySelector(".ward-next")!);
   expect(
     container.querySelector(".next-block .compact-feed-patient-toggle"),
   ).toBeNull();
@@ -1072,7 +1233,7 @@ it("inactive editions do not trigger clarification; their stored data remain ins
     container.querySelector(".schedule-clarification .work-patient-toggle"),
   ).toBeNull();
   expect(
-    container.querySelector(".later-block .time-toggle")?.textContent,
+    container.querySelector(".ward-picker option[value=later]")?.textContent,
   ).toContain("0");
   await nav("Пациенты");
   const counters = container.querySelector('[aria-label="Почасовая сводка"]')!;
@@ -1155,12 +1316,13 @@ it.each([undefined, null])(
     await click(container.querySelector('[aria-label="Закрыть детали"]')!);
     await click(button("Требуют ·", container.querySelector(".compact-feed-filters")!));
     expect(container.querySelector(".current-block .compact-feed-patient-toggle")).toBeNull();
+    await click(container.querySelector(".ward-next")!);
     expect(container.querySelector(".next-block .compact-feed-patient-toggle")).toBeNull();
     expect(
       container.querySelector(".schedule-clarification .work-patient-toggle"),
     ).toBeNull();
     expect(
-      container.querySelector(".later-block .time-toggle")?.textContent,
+      container.querySelector(".ward-picker option[value=later]")?.textContent,
     ).toContain("0");
     await click(
       button("История отметок", container.querySelector(".work-view-filter")!),
@@ -1251,6 +1413,7 @@ it("structured mg/kg yields the same dose/volume in both feeds and details; diag
   expect(dialog.textContent).not.toContain("parentId");
   expect(dialog.textContent).not.toContain("dates.periodicity");
   await click(container.querySelector('[aria-label="Закрыть детали"]')!);
+  await nav("Отделение");
   await nav("Настройки");
   await click(
     container.querySelector('[aria-label="Технические детали назначений"]')!,

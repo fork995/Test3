@@ -2,11 +2,11 @@ import { it, expect } from "vitest";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 it("production checker rejects the exact missing-assets failure and checks dynamic dependencies", () => {
   const root = mkdtempSync(join(tmpdir(), "cv-assets-"));
-  const checker = new URL("../../tools/check-production.mjs", import.meta.url)
-    .pathname;
+  const checker = fileURLToPath(new URL("../../tools/check-production.mjs", import.meta.url));
   try {
     writeFileSync(
       join(root, "index.html"),

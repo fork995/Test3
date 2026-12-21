@@ -15,7 +15,10 @@ import {
   authImportRequested,
   clearAuthImportParameter,
   clipboardReadMessage,
+  currentPhotoIdToken,
   jwtExpiresAt,
+  readAuthInput,
+  sameCleverVetIdentity,
   tokenExpiryWarning,
 } from "./authImport";
 import {
@@ -26,6 +29,9 @@ import {
 } from "./stayAuth";
 import {
   clearSession,
+  markStayLogout,
+  clearStayLogout,
+  stayAutoBlocked,
   isSessionStorageEvent,
   restoreSession,
   saveSession,
@@ -166,6 +172,46 @@ export function App() {
     arm();
     return () => window.clearTimeout(timer);
   }, [logout, session?.expiresAt]);
+  useEffect(() => {
+    const source = session?.source;
+    if (!source || source.demo) return;
+    void source.preparePhotoSession?.();
+    let renewal: Source | undefined;
+    const receive = (event: Event) => {
+      const transfer = parseStayAuthTransfer((event as CustomEvent).detail);
+      const saved = restoreSession().session;
+      if (!transfer || !saved || renewal || !sameCleverVetIdentity(saved.accessToken, transfer.token)) return;
+      const identity = currentPhotoIdToken(transfer.token, transfer.idToken);
+      if (!identity) return;
+      if (transfer.token === saved.accessToken) {
+        void source.preparePhotoSession?.(identity);
+        return;
+      }
+      const expiry = jwtExpiresAt(transfer.token);
+      if (!expiry || expiry <= Math.max(Date.now(), saved.expiresAt ?? 0)) return;
+      const updated = createSessionApi(transfer.token, fetch, identity);
+      renewal = updated;
+      void updated.branches().then(branches => {
+        const current = sessionRef.current;
+        if (current?.source !== source || renewal !== updated) return;
+        saveSession(transfer.token, expiry);
+        renewal = undefined;
+        source.close();
+        setSession({ ...current, source: updated, branches, expiresAt: expiry, expiryWarning: tokenExpiryWarning(expiry) });
+      }).catch(() => {}).finally(() => {
+        if (renewal === updated) {
+          renewal = undefined;
+          updated.close();
+        }
+      });
+    };
+    window.addEventListener(STAY_TOKEN_EVENT, receive);
+    return () => {
+      window.removeEventListener(STAY_TOKEN_EVENT, receive);
+      renewal?.close();
+      renewal = undefined;
+    };
+  }, [session?.source]);
   return (
     <div className="app">
       {restoreState.status === "restoring" ? (
@@ -230,7 +276,15 @@ export function App() {
             source={session.source}
             branches={session.branches}
             initialTab={session.startOnPatients ? "patients" : undefined}
-            onLogout={() => logout()}
+            onLogout={() => {
+              const deletion = session.source.revokePhotoSession?.();
+              markStayLogout();
+              logout();
+              void deletion?.catch(() => {
+                if (!sessionRef.current)
+                  setMessage("Локальный сеанс завершён. Сервер не подтвердил удаление сессии загрузки фото.");
+              });
+            }}
             onExpire={(message) =>
               logout(message ?? expiredSessionMessage(session.authOrigin))
             }
@@ -251,6 +305,8 @@ export function App() {
             authOrigin,
             persistenceWarning,
           ) => {
+            clearStayLogout();
+            window.dispatchEvent(new CustomEvent("clevervet-mobile:test3-stay-connected:v1"));
             clearAuthImportParameter();
             setQuickAuth(false);
             setMessage(persistenceWarning);
@@ -311,9 +367,7 @@ function Connect({
       pending.current = null;
       if (input.current) input.current.value = "";
     };
-    window.addEventListener("pagehide", clear);
     return () => {
-      window.removeEventListener("pagehide", clear);
       clear();
     };
   }, []);
@@ -321,6 +375,7 @@ function Connect({
     token: string,
     origin: AuthOrigin,
     transferredExpiresAt: number | null = null,
+    idToken?: string,
   ) {
     const demo = origin === "demo";
     const quick = origin === "clipboard";
@@ -353,7 +408,8 @@ function Connect({
     busyRef.current = true;
     setBusy(true);
     setError("");
-    const source = demo ? createDemoSession(big) : createSessionApi(token);
+    const source = demo ? createDemoSession(big) : createSessionApi(token, fetch, idToken);
+    idToken = undefined;
     pending.current = source;
     try {
       const branches = await source.branches();
@@ -405,7 +461,8 @@ function Connect({
     if (busy) return;
     let token = input.current?.value || "";
     if (input.current) input.current.value = "";
-    await connectToken(token, demo ? "demo" : "manual");
+    const imported = readAuthInput(token);
+    await connectToken(imported.token, demo ? "demo" : "manual", null, imported.idToken);
     token = "";
   }
   async function importClipboard() {
@@ -417,9 +474,8 @@ function Connect({
       return;
     }
     try {
-      let token = (await navigator.clipboard.readText()).trim();
-      await connectToken(token, "clipboard");
-      token = "";
+      const imported = readAuthInput((await navigator.clipboard.readText()).trim());
+      await connectToken(imported.token, "clipboard", null, imported.idToken);
     } catch (error) {
       setError(clipboardReadMessage(error));
     }
@@ -427,10 +483,12 @@ function Connect({
   useEffect(() => {
     const receive = (event: Event) => {
       if (stayAttempted.current || busyRef.current) return;
-      const transfer = parseStayAuthTransfer((event as CustomEvent).detail);
+      const detail = (event as CustomEvent).detail;
+      if (stayAutoBlocked() && detail?.manual !== true) return;
+      const transfer = parseStayAuthTransfer(detail);
       if (!transfer) return;
       stayAttempted.current = true;
-      void connectToken(transfer.token, "stay", transfer.expiresAt);
+      void connectToken(transfer.token, "stay", null, transfer.idToken);
     };
     const bridgeReady = () => requestStayAuth();
     window.addEventListener(STAY_TOKEN_EVENT, receive);

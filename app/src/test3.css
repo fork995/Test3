@@ -13,16 +13,18 @@
 .test3-patient .work-params{font-size:13px;line-height:1.4;color:var(--warm-text)}
 .test3-patient .work-instruction:not(.warning){display:none}
 .test3-patient .work-mark{font-size:12px;margin-top:6px}
-.test3-patient .grid-toolbar{position:static;display:flex;justify-content:space-between;align-items:center;height:48px;margin:0;padding-bottom:4px}
-.test3-patient .grid-frame-expanded .grid-toolbar{position:static;flex:none;height:48px}
+.test3-patient .grid-frame-expanded{padding-inline:env(safe-area-inset-left) env(safe-area-inset-right)}
+.test3-patient .grid-head b{font-size:14px}
+.test3-patient .grid-head small{font-size:11px;line-height:1.2;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .test3-patient .grid-row{height:auto}
 .test3-patient .grid-row .name-cell{padding:8px 10px!important;gap:4px;overflow:auto}
 .test3-patient .chain-name{font-size:13px;line-height:17px;display:block;overflow-wrap:anywhere;overflow:visible}
 .test3-patient .grid-clinical{display:block;font-size:12px;line-height:16px;overflow:visible;color:var(--warm-muted)}
 .test3-patient .name-cell .micro{display:block;font-size:11px}
 .test3-patient .grid-cell-clinical{font-size:11px;line-height:14px;display:block}
-.test3-patient .hour-cell{background:var(--cell-fill,var(--warm-bg))}
-.test3-patient .grid-legend{font-size:11px;line-height:1.6}
+.test3-patient .hour-cell{background:var(--warm-bg)}
+.test3-patient .hour-cell .cell-status{background:transparent;font-size:19px;line-height:22px;font-weight:600}
+.test3-patient .grid-color-strip{display:block;width:24px;height:4px;border-radius:2px;margin:4px auto 0;background:var(--cell-fill)}
 .test3-dialog{background:var(--warm-card);color:var(--warm-text);border-color:var(--warm-border);padding-inline:20px}
 .test3-dialog .sheet-header h2{font-size:22px;line-height:1.3}
 .test3-dialog label{font-size:13px;line-height:1.4}
@@ -62,3 +64,21 @@
 .prescription-reference summary {cursor:pointer; min-height:44px; padding:12px 0;}
 .prescription-reference table {width:100%; border-collapse:collapse; font-size:14px;}
 .prescription-reference th, .prescription-reference td {text-align:left; padding:8px; border-bottom:1px solid var(--warm-border); overflow-wrap:anywhere;}
+
+.test3-read-only {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+    8px max(12px, env(safe-area-inset-left));
+  background: var(--warm-card);
+  color: var(--warm-text);
+  border-bottom: 1px solid var(--warm-border);
+  font-size: 13px;
+  line-height: 1.35;
+  flex: none;
+}
+.grid-frame-expanded > .test3-read-only {
+  position: static;
+  padding: 8px 12px;
+}

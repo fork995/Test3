@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { stubWriteFetch } from "./writeAccessFixture";
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -26,9 +27,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.removeAttribute("open");
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => Promise.reject(Error("Real network forbidden"))),
+  stubWriteFetch(vi.fn(() => Promise.reject(Error("Real network forbidden"))),
   );
 });
 afterEach(async () => {
@@ -84,6 +83,11 @@ function setup() {
     deleteRevision = vi.fn(async () => ({ patient, chains: [chain] }));
   const service = {
     create,
+    activate: vi.fn(async () => ({ patient, chains: [chain] })),
+    recoverActivation: vi.fn(async () => ({ patient, chains: [chain] })),
+    recoverRevision: vi.fn(async () => ({ patient, chains: [chain] })),
+    resume: vi.fn(async () => ({ patient, chains: [chain] })),
+    adjustEnd: vi.fn(async () => ({ patient, chains: [chain] })),
     revise,
     finish,
     deleteChain,
@@ -193,7 +197,7 @@ it("delete confirmation can be cancelled with zero requests", async () => {
   expect(f.close).toHaveBeenCalledOnce();
   expect(f.deleteChain).not.toHaveBeenCalled();
 });
-it("history blocks whole-chain deletion before confirmation", async () => {
+it("history requires a separate explicit acknowledgement before deletion", async () => {
   const f = setup();
   f.chain.elements[0].results = [
     {
@@ -208,8 +212,15 @@ it("history blocks whole-chain deletion before confirmation", async () => {
     },
   ];
   await render(f, "deleteChain");
-  expect(button("Продолжить").disabled).toBe(true);
+  await click(button("Продолжить"));
+  expect(button("Подтвердить").disabled).toBe(true);
+  expect(box.textContent).toContain("всеми отметками и историей");
   expect(f.deleteChain).not.toHaveBeenCalled();
+  const checkbox = box.querySelector('input[type="checkbox"]')!;
+  await click(checkbox);
+  expect(button("Подтвердить").disabled).toBe(false);
+  await click(button("Подтвердить"));
+  expect(f.deleteChain).toHaveBeenCalledWith(f.patient, f.chain, true);
 });
 it("partial error adopts read-back snapshot, stays open, blocks blind retry", async () => {
   const f = setup(),
@@ -228,7 +239,7 @@ it("partial error adopts read-back snapshot, stays open, blocks blind retry", as
 });
 it("App: create procedure, verify GET, refresh grid and delete chain with separate confirmation", async () => {
   const server = prescriptionServer();
-  vi.stubGlobal("fetch", server.fetcher);
+  stubWriteFetch(server.fetcher);
   await act(async () => root.render(<App />));
   (box.querySelector("#jwt") as HTMLInputElement).value = "SYNTHETIC_NOT_A_JWT";
   await act(async () => {
@@ -292,7 +303,7 @@ it('CRI switches the data model, hourly schedule and dilution rate; switches bac
  await click(box.querySelector('.prescription-toggle input')!);expect(box.textContent).toContain('2,4 мл');expect(box.textContent).not.toContain('2,4 мл/мин');
 });
 for (const type of ['MONITORING','ACTIVITY','SOLUTION','MEDICATION','PROCEDURE','NURSING'] as const) it(`App: ${type} refreshes individual and general feeds without another POST`,async()=>{
- const server=prescriptionServer();vi.stubGlobal('fetch',server.fetcher);await act(async()=>root.render(<App/>));
+ const server=prescriptionServer();stubWriteFetch(server.fetcher);await act(async()=>root.render(<App/>));
  (box.querySelector('#jwt') as HTMLInputElement).value='SYNTHETIC_NOT_A_JWT';await act(async()=>{box.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));});
  await click(button('Пациенты',box.querySelector('.bottom-nav')!));await click(box.querySelector('.patient-card')!);await click(button('+ Назначение'));
  await input('Тип назначения',type);await input('Название назначения','ДЕМО новое '+type);await input('Расписание','once');
@@ -302,7 +313,7 @@ for (const type of ['MONITORING','ACTIVITY','SOLUTION','MEDICATION','PROCEDURE',
  }
  await click(button('Создать назначение'));expect(box.querySelector('.prescription-dialog')).toBeNull();
  expect(box.querySelector('.individual-workspace')?.textContent).toContain('ДЕМО новое '+type);
- await click(button('Общая лента',box.querySelector('.bottom-nav')!));
+ await click(button('Отделение',box.querySelector('.bottom-nav')!));
  const toggle=box.querySelector('.current-block .compact-feed-patient-toggle')!;expect(toggle).toBeTruthy();await click(toggle);
  expect(box.querySelector('.current-block')?.textContent).toContain('ДЕМО новое '+type);
  expect(server.calls.filter(c=>c.method==='POST')).toHaveLength(1);

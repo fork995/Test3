@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 // Synthetic names, owners, API responses and intercepted operations only.
+import { fixtureWriteSession } from "./writeAccessFixture";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Workspace } from "../src/Workspace";
-import { createSessionApi } from "../src/session";
 import type { Source } from "../src/source";
 import { API } from "../src/api";
+import { saveDepartmentPreference } from "../src/preferences";
 import { FINISH_LABELS, type FinishResult } from "../src/finishResults";
 import { SEVERITIES } from "../src/patientPresentation";
 const AT = Date.parse("2026-10-18T17:41:00Z"),
@@ -25,7 +26,7 @@ const branches = [
     id: "b2",
     name: "Учебный филиал",
     workShiftStart: "08:00",
-    departments: [{ id: "d2", name: "Учебное отделение" }],
+    departments: [{ id: "d2", name: "Учебное отделение" }, { id: "namesake", name: "Хирургическое" }],
   },
 ];
 let root: Root, container: HTMLDivElement, source: Source | undefined;
@@ -91,7 +92,9 @@ async function mount({
   owner = true,
   fail = false,
   hold = false,
+  start = { branchId: "b", departmentId: "d" },
 } = {}) {
+  saveDepartmentPreference(start, false);
   const p = {
     id: "test-patient",
     name: "Учебный пациент",
@@ -168,10 +171,11 @@ async function mount({
       return new Response("", { status: 200 });
     }
     if (path === "/branches") return Response.json(branches);
-    if (path === "/branches/b/departments/d/patients")
+    if (path === `/branches/${start.branchId}/departments/${start.departmentId}/patients`)
       return Response.json(finished || moved ? [] : [p]);
     if (path === "/branches/b2/departments/d2/patients")
       return Response.json(moved ? [p] : []);
+    if (path.endsWith("/patients")) return Response.json([]);
     if (path === "/branches/b/patients/test-patient")
       return Response.json(
         finished
@@ -188,7 +192,7 @@ async function mount({
     if (path.endsWith("/prescription-chains")) return Response.json(chains);
     throw Error("Unexpected mock path");
   });
-  source = createSessionApi("MOCK_NOT_JWT", f);
+  source = fixtureWriteSession("MOCK_NOT_JWT", f);
   await act(async () =>
     root.render(
       <Workspace
@@ -255,7 +259,7 @@ it.each(Object.keys(FINISH_LABELS) as FinishResult[])(
     });
     await openPatient();
     await click(button("Завершить лечение"));
-    expect(button("Далее").disabled).toBe(true);
+    expect(button("Далее", container.querySelector(".discharge-dialog")!).disabled).toBe(true);
     await select("Результат завершения", result);
     await submit(".discharge-dialog");
     expect(
@@ -327,11 +331,13 @@ it("excludes current hospital result and current transfer department", async () 
 it("transfers only after review, keeps card/history and prevents duplicate send", async () => {
   const { calls, release, chains } = await mount({ hold: true });
   const original = structuredClone(chains);
+  const [patient] = await source!.patients("b", "d");
   await openPatient();
   await click(button("Перевести в другое отделение"));
   await select("Филиал назначения", "b2");
   await select("Отделение назначения", "d2");
   await submit(".transfer-dialog");
+  const staleForm = container.querySelector(".transfer-dialog form")!;
   expect(calls.some((c) => c.method === "PATCH")).toBe(false);
   expect(container.querySelector(".transfer-dialog")!.textContent).toContain(
     "Хирургический стационар",
@@ -356,6 +362,35 @@ it("transfers only after review, keeps card/history and prevents duplicate send"
     body: { id: "b2", department: "d2" },
   });
   expect(chains).toEqual(original);
+  expect(container.querySelector(".test3-read-only")?.textContent).toBe("Только чтение");
+  expect(container.querySelector(".transfer-dialog")).toBeNull();
+  await click(button("Сведения"));
+  expect(button("Перевести в другое отделение").disabled).toBe(true);
+
+  await act(async () => {
+    staleForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  source!.transfer!.setEnabled(true);
+  await expect(source!.transfer!.move(patient, { branchId: "b", departmentId: "d" }))
+    .rejects.toMatchObject({ kind: "Disabled" });
+  expect(calls.filter((c) => c.method !== "GET")).toHaveLength(1);
+});
+
+it.each([
+  [{ branchId: "b", departmentId: "other" }, { branchId: "b", departmentId: "d" }],
+  [{ branchId: "b2", departmentId: "namesake" }, { branchId: "b", departmentId: "other" }],
+])("blocks transfer buttons and dispatch outside the approved origin (%j)", async (start, target) => {
+  const { calls } = await mount({ start });
+  const [patient] = await source!.patients(start.branchId, start.departmentId);
+  await openPatient();
+  expect(container.querySelector(".test3-read-only")?.textContent).toBe("Только чтение");
+  const move = button("Перевести в другое отделение");
+  expect(move.disabled).toBe(true);
+  await click(move);
+  expect(container.querySelector(".transfer-dialog")).toBeNull();
+  source!.transfer!.setEnabled(true);
+  await expect(source!.transfer!.move(patient, target)).rejects.toMatchObject({ kind: "Disabled" });
+  expect(calls.every(({ method }) => method === "GET")).toBe(true);
 });
 it.each(["finish", "transfer"])(
   "keeps patient on %s access error and blocks blind retry",

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { API } from "../src/api";
 import { createDischargeApi } from "../src/dischargeApi";
-import { createSessionApi } from "../src/session";
+import { fixtureWriteSession } from "./writeAccessFixture";
 import {
   dischargeTime,
   dischargeProblem,
@@ -242,7 +242,7 @@ function server(
 }
 it("does not mutate before explicit enable; verifies both card and list after PATCH", async () => {
   const { f, calls } = server();
-  const source = createSessionApi("MOCK", f);
+  const source = fixtureWriteSession("MOCK", f);
   const [p] = await source.patients("b", "d");
   await expect(source.discharge!.finish(p, AT)).rejects.toMatchObject({
     kind: "Disabled",
@@ -256,11 +256,12 @@ it("does not mutate before explicit enable; verifies both card and list after PA
     "GET",
     "GET",
     "GET",
+    "GET",
     "PATCH",
     "GET",
     "GET",
   ]);
-  expect(calls[3]).toEqual({
+  expect(calls[4]).toEqual({
     method: "PATCH",
     path: "/medical-records/test-card/finish",
     body: { result: "DISCHARGED", end: END },
@@ -271,7 +272,7 @@ it.each(["error", "stale-card", "stale-list", "failed-get"] as const)(
   "never confirms incomplete discharge: %s",
   async (mode) => {
     const { f, calls } = server(mode);
-    const source = createSessionApi("MOCK", f);
+    const source = fixtureWriteSession("MOCK", f);
     const [p] = await source.patients("b", "d");
     source.discharge!.setEnabled(true);
     await expect(source.discharge!.finish(p, AT)).rejects.toMatchObject({
@@ -285,7 +286,7 @@ it.each(["error", "stale-card", "stale-list", "failed-get"] as const)(
 );
 it("prevents concurrent discharge and closes it with the session", async () => {
   const { f, calls } = server();
-  const source = createSessionApi("MOCK", f);
+  const source = fixtureWriteSession("MOCK", f);
   const [p] = await source.patients("b", "d");
   source.discharge!.setEnabled(true);
   const first = source.discharge!.finish(p, AT);
@@ -301,7 +302,7 @@ it("prevents concurrent discharge and closes it with the session", async () => {
 });
 it("rejects changed card identity without sending PATCH", async () => {
   const { f, calls, p: rawPatient } = server();
-  const source = createSessionApi("MOCK", f);
+  const source = fixtureWriteSession("MOCK", f);
   const [p] = await source.patients("b", "d");
   rawPatient.card.id = "changed-card-after-list-was-loaded";
   source.discharge!.setEnabled(true);

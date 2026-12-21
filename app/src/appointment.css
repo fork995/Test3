@@ -1,0 +1,106 @@
+.test3-dialog:is(.appointment-details, .result-editor) {
+  padding: 0 16px;
+  scroll-padding-block: 96px 104px;
+  overflow-wrap: anywhere;
+}
+.test3-dialog .appointment-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--warm-card);
+  margin: 0 -16px;
+  padding: 10px 16px;
+  gap: 9px;
+  align-items: center;
+  border-bottom: 1px solid var(--warm-border);
+}
+.appointment-header .patient-photo {
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  border-radius: 12px;
+}
+.appointment-identity, .appointment-stamp {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--warm-muted);
+}
+.appointment-identity { flex: 1; min-width: 0; }
+.appointment-stamp { text-align: right; max-width: 34%; font-variant-numeric: tabular-nums; }
+.appointment-identity strong, .appointment-stamp strong { font-size: 16px; color: var(--warm-text); }
+.detail-category, .detail-hour {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--warm-muted);
+  font-size: 13px;
+}
+.detail-category { margin: 15px 0 8px; }
+.detail-category .eyebrow { color: var(--warm-accent); margin: 0; }
+.detail-category > span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--warm-text);
+  background: var(--warm-surface);
+  border-radius: 7px;
+  padding: 5px 8px;
+}
+#detail-title, #result-title { text-wrap: balance; font-size: 21px; line-height: 1.25; margin: 0 0 12px; }
+#result-title { margin-top: 16px; }
+.detail-hour span { display: block; }
+.detail-hour strong {
+  font-size: 32px;
+  line-height: 1.15;
+  color: var(--warm-text);
+  font-variant-numeric: tabular-nums;
+  margin-right: 4px;
+}
+.appointment-details .revision-detail { border: 0; margin: 12px 0 0; padding: 0; }
+.appointment-details .revision-detail + .revision-detail {
+  border-top: 1px solid var(--warm-border);
+  padding-top: 12px;
+}
+.appointment-details .detail-fields, .detail-version {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--warm-secondary);
+  margin: 0 0 10px;
+  color: var(--warm-muted);
+  line-height: 1.45;
+  font-size: 13px;
+}
+.appointment-details .detail-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.detail-fields dt { margin: 0; font-size: 12px; }
+.detail-fields dd { margin: 2px 0 0; font-size: 15px; font-weight: 650; color: var(--warm-text); }
+.detail-instruction { margin: 14px 0; }
+.detail-instruction h3, .detail-version h3 { color: var(--warm-text); font-size: 14px; margin: 0 0 3px; }
+.detail-instruction h3 { display: flex; align-items: center; gap: 6px; }
+.detail-instruction p { margin: 0; font-size: 14px; line-height: 1.45; }
+.appointment-details details { margin: 0; }
+.appointment-details summary { padding: 12px 0; min-height: 44px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.detail-source summary { color: var(--warm-accent); }
+.appointment-details .prescription-actions { border-top: 1px solid var(--warm-border); }
+.appointment-details .mark-footer, .result-editor form > .result-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 8px -16px 0;
+  padding: 10px 16px max(10px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--warm-border);
+  background: var(--warm-card);
+}
+.mark-action { display: grid; gap: 6px; }
+.mark-action small { color: var(--warm-muted); font-size: 12px; text-align: center; }
+.mark-action .add-result { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 48px; margin: 0; }
+.mark-action svg { flex: none; }
+.mark-options { display: grid; gap: 16px; padding-top: 10px; }
+.appointment-details > .secondary:last-child, .mark-options { margin-bottom: max(16px, env(safe-area-inset-bottom)); }
+@media (max-width: 359px), (max-height: 490px) {
+  .test3-dialog .appointment-header { gap: 6px; padding: 5px 10px; }
+  .appointment-header .patient-photo { min-width: 34px; width: 34px; height: 34px; }
+  .appointment-stamp, .appointment-identity { font-size: 11px; }
+  .appointment-identity strong, .appointment-stamp strong { font-size: 14px; }
+}

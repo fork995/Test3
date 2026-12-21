@@ -9,6 +9,10 @@ export function receivedAt(data: object): number | null {
   return timestamps.get(data) ?? null;
 }
 export interface Source {
+  writeAccess?: Pick<ReturnType<typeof import("./writeAccess").createWriteAccess>, "scope" | "select">;
+  uploadPhoto?(patientId: string, jpeg: Blob, branchId: string, departmentId: string): Promise<string>;
+  preparePhotoSession?(idToken?: string): Promise<void>;
+  revokePhotoSession?(): Promise<void>;
   prescriptions?: import("./prescriptions").PrescriptionService;
   archive?: import("./archiveApi").ArchiveApi;
   entities?: import("./entities").EntityService;

@@ -1,5 +1,6 @@
 import type { Branch } from "./model";
 import type { DepartmentChoice } from "./preferences";
+import { surgery, surgeryInDirectory } from "./writeScope";
 const normalized = (name: string) =>
   name.normalize("NFC").trim().replace(/\s+/g, " ").toLocaleLowerCase("ru");
 const BRANCH = "ИВЦ Запад",
@@ -33,6 +34,7 @@ export function initialDepartment(
       departmentId: branches[0]?.departments[0]?.id ?? "",
       notice: "",
     };
+  if (surgeryInDirectory(branches)) return { ...surgery, notice: "" };
   const pairs = branches
     .filter((b) => normalized(b.name) === normalized(BRANCH))
     .flatMap((b) =>

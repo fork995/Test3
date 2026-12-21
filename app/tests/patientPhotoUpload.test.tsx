@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PatientPhotoDialog } from "../src/PatientPhotoDialog";
 import { PatientPhoto } from "../src/PatientPhoto";
+import { PhotoResultUnknown } from "../src/photoBackend";
 import {
   containedImageSize,
   preparePatientPhoto,
@@ -141,7 +142,7 @@ it("previews a selected file but blocks save before any network write", async ()
   expect(container.textContent).toContain("JPEG · 1200 × 800");
   await click("Сохранить");
   expect(container.querySelector('[role="alert"]')?.textContent).toContain(
-    "CORS 403",
+    "недоступно",
   );
   expect(fetch).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
@@ -178,4 +179,28 @@ it("makes only an explicitly editable card photo actionable", async () => {
   expect(action).not.toBeNull();
   await act(async () => action!.click());
   expect(edit).toHaveBeenCalledOnce();
+});
+
+it("blocks a repeated click and requires a fresh selection after an uncertain result", async () => {
+  const photo = "https://storage.yandexcloud.net/clevervet-patient-photos/example.jpg";
+  let reject!: (error: Error) => void;
+  const upload = vi.fn(() => new Promise<string>((_, fail) => { reject = fail; }));
+  const onReconciled = vi.fn();
+  vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:preview"), revokeObjectURL: vi.fn() });
+  await act(async () => root.render(<PatientPhotoDialog patient={patient} onClose={vi.fn()} upload={upload}
+    onReconciled={onReconciled} processor={async () => ({ blob: new Blob(["jpeg"]), width: 10, height: 10 })} />));
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  expect(input.accept).toContain("image/heic");
+  expect(input.hasAttribute("capture")).toBe(false);
+  Object.defineProperty(input, "files", { configurable: true, value: [new File(["jpeg"], "photo.jpg")] });
+  await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
+  const save = [...container.querySelectorAll("button")].find(button => button.textContent === "Сохранить")!;
+  await act(async () => { save.click(); save.click(); });
+  expect(upload).toHaveBeenCalledOnce();
+  expect(save.disabled).toBe(true);
+  expect(container.textContent).toContain("Загрузка фотографии");
+  await act(async () => reject(new PhotoResultUnknown("Карточка перечитана", photo)));
+  expect(onReconciled).toHaveBeenCalledWith(photo);
+  expect(save.disabled).toBe(true);
+  expect(container.textContent).toContain("Карточка перечитана");
 });

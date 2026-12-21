@@ -16,27 +16,34 @@ import { createEntityApi, type EntityApi } from "./entityApi";
 import { createEntityService } from "./entities";
 import { normalizePatients } from "./model";
 import type { Belonging } from "./belongings";
+import { createPublicPhotoUpload, PhotoResultUnknown } from "./photoBackend";
+import { patientPhotoUrl } from "./PatientPhoto";
+import { createWriteAccess } from "./writeAccess";
 // Session composition keeps the unchanged GET client separate from the mutation transport.
 export function createSessionApi(
   token: string,
   fetchImpl: typeof fetch = fetch,
+  photoIdToken?: string,
 ): Source {
   const reader = createApi(token, fetchImpl);
+  const access = createWriteAccess(token, reader, fetchImpl);
   let session: Source;
-  const transport = createResultTransport(token, fetchImpl, () =>
+  const transport = createResultTransport(token, access.ordinary, () =>
     session.close(),
   );
-  const dischargeApi = createDischargeApi(token, fetchImpl, () =>
+  const dischargeApi = createDischargeApi(token, access.ordinary, () =>
     session.close(),
   );
-  const transferApi = createTransferApi(token, fetchImpl, () =>
+  const transferApi = createTransferApi(token, access.transfer, () =>
     session.close(),
   );
-  const entityApi = createEntityApi(token, fetchImpl, () => session.close());
+  const entityApi = createEntityApi(token, access.ordinary, () => session.close());
   const archive = createArchiveApi(token, fetchImpl, () => session.close());
-  const prescriptionApi = createPrescriptionApi(token, fetchImpl, () =>
+  const prescriptionApi = createPrescriptionApi(token, access.ordinary, () =>
     session.close(),
   );
+  const photoUpload = createPublicPhotoUpload(token, photoIdToken, fetchImpl);
+  photoIdToken = undefined;
   token = "";
   session = compose(
     reader,
@@ -46,6 +53,8 @@ export function createSessionApi(
     entityApi,
     archive,
     prescriptionApi,
+    photoUpload,
+    access,
   );
   return session;
 }
@@ -57,6 +66,8 @@ function compose(
   entityApi: EntityApi,
   archive: ArchiveApi,
   prescriptionApi: PrescriptionApi,
+  photoUpload?: ReturnType<typeof createPublicPhotoUpload>,
+  access?: ReturnType<typeof createWriteAccess>,
 ): Source {
   const contexts = new Map<string, [string, string]>();
   async function guarded<T>(promise: Promise<T>): Promise<T> {
@@ -71,6 +82,8 @@ function compose(
         entities.close();
         archive.close();
         reader.close();
+        photoUpload?.close();
+        access?.close();
         contexts.clear();
       }
       throw error;
@@ -124,10 +137,51 @@ function compose(
   let closed = false;
   return {
     ...reader,
+    writeAccess: access,
+    preparePhotoSession: photoUpload?.prepare,
+    revokePhotoSession: photoUpload?.revoke,
+    ...(photoUpload ? { uploadPhoto: async (patientId: string, jpeg: Blob, branchId: string, departmentId: string) => {
+      if (closed) throw new ApiError("Cancelled");
+      const readPhoto = async () => {
+        const fresh = await guarded(reader.patients(branchId, departmentId, undefined, true));
+        const patient = fresh.find(entry => entry.id === patientId);
+        if (!patient || closed) throw new ApiError(closed ? "Cancelled" : "InvalidResponse");
+        return patientPhotoUrl(patient.photo);
+      };
+      let photo: string;
+      try {
+        const upload = () => photoUpload.upload(patientId, jpeg);
+        photo = await (access ? access.photo(patientId, { branchId, departmentId }, upload) : upload());
+      } catch (error) {
+        if (!(error instanceof PhotoResultUnknown) || closed) throw error;
+        const observed = await readPhoto().catch(() => undefined);
+        if (closed) throw new ApiError("Cancelled");
+        throw new PhotoResultUnknown(
+          observed === undefined
+            ? `${error.message} Обновите карточку и проверьте фото перед новой попыткой.`
+            : `${error.message} Карточка перечитана. Проверьте её фото перед новой попыткой.`,
+          observed,
+        );
+      }
+      const observed = await readPhoto().catch(() => undefined);
+      if (closed) throw new ApiError("Cancelled");
+      if (observed !== undefined && observed !== photo)
+        throw new PhotoResultUnknown("Сервер подтвердил загрузку, но в свежей карточке отображается другое фото. Проверьте карточку перед новой попыткой.", observed);
+      return photo;
+    } } : {}),
     results,
     prescriptions,
     discharge,
-    transfer,
+    transfer: {
+      ...transfer,
+      async move(patient, destination) {
+        const send = () => transfer.move(patient, destination);
+        const receipt = await (access ? access.move(transfer.origin(patient), send) : send());
+        contexts.set(receipt.patient.cardId, [receipt.destination.branchId, receipt.destination.departmentId]);
+        access?.select(null);
+        return receipt;
+      },
+    },
     entities,
     archive,
     patients: async (branch, department, signal, refresh) => {
@@ -138,6 +192,7 @@ function compose(
     },
     close() {
       closed = true;
+      access?.close();
       prescriptions.close();
       results.close();
       discharge.close();
@@ -145,6 +200,7 @@ function compose(
       entities.close();
       archive.close();
       reader.close();
+      photoUpload?.close();
       contexts.clear();
     },
   };
@@ -345,6 +401,14 @@ export function createDemoSession(big = false): Source {
         .get(card)
         ?.find((c) => c.id === chain)
         ?.elements.find((r) => r.id === id);
+      if (!current) throw new ApiError("InvalidResponse");
+      current.end = instant(end);
+      current.rawEnd = end;
+      current.endSource = "endDate";
+    },
+    async adjustEndDate(card, chain, id, end, signal) {
+      check(signal);
+      const current = cards.get(card)?.find((c) => c.id === chain)?.elements.find((r) => r.id === id);
       if (!current) throw new ApiError("InvalidResponse");
       current.end = instant(end);
       current.rawEnd = end;

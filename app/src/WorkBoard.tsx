@@ -1,12 +1,6 @@
-import { memo, useMemo, useRef, useState, type CSSProperties } from "react";
-import {
-  type Patient,
-  type IndexedChain,
-  type Revision,
-  type Entry,
-  STATUS,
-  safeColor,
-} from "./model";
+import { patientMeta } from "./AppointmentHeader";
+import { useMemo, useRef, useState } from "react";
+import type { Patient, IndexedChain } from "./model";
 import type { CardData } from "./store";
 import type { Period } from "./period";
 import {
@@ -17,129 +11,24 @@ import {
   summaryForHour,
   type PatientSchedule,
 } from "./scheduleEngine";
-import { formatTime, formatDate, HOUR } from "./time";
-import { workClinicalFields, clinicalTitle } from "./clinical";
+import { formatTime, HOUR } from "./time";
+import { WorkRow, type Row } from "./WorkRow";
 import type { Selection } from "./Grid";
 import { WindowedList } from "./WindowedList";
-import { classifySchedule } from "./hourlySummary";
+import { shortDate, WardIcon } from "./WardControls";
+import { classifySchedule, hourColumns } from "./hourlySummary";
 import { feedSlot, manualFeedResults } from "./generalFeedModel";
 import { PatientPhoto } from "./PatientPhoto";
-interface Row {
-  key: string;
-  index: IndexedChain;
-  revision?: Revision;
-  at: number | null;
-  entry?: Entry;
-  warnings: string[];
-  scheduled?: boolean;
-  entries?: Entry[];
-  undefinedStatus?: boolean;
-  patientName?: string;
-}
+
+export type TimeView = "past" | "current" | "next" | "later" | number;
+
 interface Prepared {
   patient: Patient;
   data?: CardData;
   schedule: PatientSchedule;
 }
 const rowId = (row: Row) => row.key;
-const WorkRow = memo(function WorkRow({
-  row,
-  zone,
-  onSelect,
-}: {
-  row: Row;
-  zone: string;
-  onSelect: (s: Selection) => void;
-}) {
-  const clinical = useMemo(
-    () => workClinicalFields(row.index.chain, row.revision),
-    [row.index.chain, row.revision],
-  );
-  const warnings = [...row.warnings, ...clinical.warnings];
-  const displayFields = clinical.fields.filter(
-    (f) =>
-      !["Доза из API", "Путь введения", "Скорость инфузии"].includes(f.label),
-  );
-  return (
-    <button
-      className="work-item"
-      style={
-        {
-          "--prescription-color": safeColor(row.revision?.color || ""),
-        } as CSSProperties
-      }
-      onClick={() =>
-        onSelect({
-          index: row.index,
-          revision: row.revision,
-          at: row.at ?? undefined,
-          entries: row.entries ?? (row.entry ? [row.entry] : row.scheduled ? [] : undefined),
-          scheduled: row.scheduled,
-          warnings,
-        })
-      }
-    >
-      <span className="work-row-top">
-        <time>{row.at === null ? "Уточнить" : formatTime(row.at, zone)}</time>
-        <strong>{row.patientName ? `${row.patientName} · ` : ""}{clinicalTitle(row.index.chain, row.revision)}</strong>
-        {warnings.length > 0 && (
-          <span
-            className="work-warning-icon"
-            title="Требуется уточнение. Подробности в деталях."
-            aria-label="Есть предупреждение, открыть детали"
-          >
-            ⚠
-          </span>
-        )}
-      </span>
-      {displayFields.length > 0 && (
-        <span className="work-params">
-          {displayFields.map((field) => (
-            <span key={field.path}>
-              {field.label === "Доза" || field.label === "Путь введения"
-                ? field.value
-                : `${field.label}: ${field.value}`}
-            </span>
-          ))}
-        </span>
-      )}
-      {clinical.warnings.length > 0 && (
-        <span className="work-instruction warning">{clinical.warnings[0]}</span>
-      )}
-      {row.revision?.instruction && (
-        <span className="work-instruction">{row.revision.instruction}</span>
-      )}
-      {row.undefinedStatus && <span className="work-mark unknown">Статус не определён</span>}
-      {row.scheduled && (
-        <span className="work-mark">Запланировано, без отметки</span>
-      )}
-      {row.entry && !row.undefinedStatus && (
-        <span
-          className={`work-mark ${row.entry.result.status === "EXECUTED" ? "executed" : row.entry.result.status === "NOT_EXECUTED" ? "not-executed" : "unknown"}`}
-        >
-          <i
-            aria-hidden="true"
-            style={
-              row.entry.result.color.trim()
-                ? {
-                    boxShadow: `inset 0 -3px 0 ${safeColor(row.entry.result.color)}`,
-                  }
-                : undefined
-            }
-          >
-            {row.entry.result.status === "EXECUTED"
-              ? "✓"
-              : row.entry.result.status === "NOT_EXECUTED"
-                ? "×"
-                : "?"}
-          </i>
-          {STATUS[row.entry.result.status] || row.entry.result.status}
-          {row.entry.result.comment ? ` · ${row.entry.result.comment}` : ""}
-        </span>
-      )}
-    </button>
-  );
-});
+
 export function WorkBoard({
   patients,
   snapshot,
@@ -154,6 +43,10 @@ export function WorkBoard({
   onSelect,
   onOpenPatient,
   onRetry,
+  view,
+  setView,
+  renderFilters,
+  summary,
   compact = false,
   individual = false,
 }: {
@@ -170,6 +63,10 @@ export function WorkBoard({
   onSelect: (s: Selection) => void;
   onOpenPatient: (p: Patient) => void;
   onRetry: (card: string) => void;
+  view: TimeView;
+  setView: (view: TimeView) => void;
+  renderFilters?: (status?: React.ReactNode) => React.ReactNode;
+  summary?: React.ReactNode;
   compact?: boolean;
   individual?: boolean;
 }) {
@@ -238,10 +135,7 @@ export function WorkBoard({
     stale.length > 0 ||
     refreshing.length > 0 ||
     !period;
-  const [laterOpen, setLaterOpen] = useState(false),
-    [pastOpen, setPastOpen] = useState(false),
-    [historyOpen, setHistoryOpen] = useState(new Set<string>()),
-    [openHours, setOpenHours] = useState(new Set<number>());
+  const [historyOpen, setHistoryOpen] = useState(new Map<number, boolean>());
   const [feedFilter, setFeedFilter] = useState<"all" | "required" | "missed">("all");
   const start = currentHourStart(now, zone);
   const bucketAt = (at: number) =>
@@ -260,43 +154,59 @@ export function WorkBoard({
       return next;
     });
   }
+  function groupIdentity(patient: Patient) {
+    return <span className="group-identity">
+      <strong>{[patient.name, patient.cage].filter(Boolean).join(" · ")}</strong>
+      {patientMeta(patient)}
+    </span>;
+  }
   function patientRows(
     key: string,
     groups: { prepared: Prepared; rows: Row[] }[],
+    caption?: string,
+    historyHour?: number,
   ) {
     return groups.map(({ prepared: p, rows }) => {
-      const expansion = `${key}:${p.patient.cardId}`,
+      const expansion = JSON.stringify([key, p.patient.id, p.patient.cardId]),
         open = individual ? !expanded.has(`collapsed:${expansion}`) : expanded.has(expansion);
       return (
-        <section className="work-patient" key={p.patient.cardId}>
-          <button
-            className="work-patient-toggle"
-            aria-expanded={open}
-            aria-label={`${open ? "Свернуть" : "Раскрыть"} ${p.patient.name}, ${rows.length} назначений, ${key}`}
-            onClick={() => toggle(individual ? `collapsed:${expansion}` : expansion)}
-          >
-            <span className="work-patient-name">{p.patient.name}</span>
-            <span className="work-patient-meta">
-              {p.patient.weight ? `${p.patient.weight} кг` : ""}
-              {p.patient.cage ? ` · ${p.patient.cage}` : ""}
-            </span>
-            <b className="work-count">{rows.length}</b>
-            <span aria-hidden="true">{open ? "⌃" : "⌄"}</span>
-          </button>
+        <section className="work-patient" key={expansion}>
+          <div className="work-group-heading" data-pinned={open}>
+            {open && caption && groupIdentity(p.patient)}
+            <button
+              className="work-patient-toggle"
+              aria-expanded={open}
+              aria-label={`${open ? "Свернуть" : "Раскрыть"} ${p.patient.name}, ${rows.length} назначений, ${caption || key}`}
+              onClick={() => toggle(individual ? `collapsed:${expansion}` : expansion)}
+            >
+              {caption ? <span className="work-patient-name">{caption}</span> : (
+                <span className="work-identity">
+                  {groupIdentity(p.patient)}
+                  {historyHour !== undefined && (
+                    <span className="group-hour">{formatTime(historyHour, zone)} · {shortDate(historyHour, zone)}</span>
+                  )}
+                </span>
+              )}
+              <b className="work-count">{rows.length}</b>
+              <span aria-hidden="true">{open ? "⌃" : "⌄"}</span>
+            </button>
+            {caption && selected !== "later" && renderFilters?.()}
+          </div>
           {open && (
             <>
-              <button
+              {!individual && <button
                 className="quiet work-open-patient"
                 onClick={() => onOpenPatient(p.patient)}
               >
                 Открыть пациента ›
-              </button>
+              </button>}
               <WindowedList
                 items={rows}
                 id={rowId}
                 render={(row) => (
                   <WorkRow
                     row={row}
+                    showDate={key === "overdue"}
                     zone={zone}
                     onSelect={(s) => onSelect({ ...s, patient: p.patient })}
                   />
@@ -341,18 +251,6 @@ export function WorkBoard({
     prepared.every(
       (p) => summaryForHour(p.schedule, at, now, zone).unmarked === 0,
     );
-  const current = taskRows("current"),
-    next = taskRows("next"),
-    overdue = taskRows("overdue");
-  const laterHours = [
-    ...new Set(
-      prepared.flatMap((p) =>
-        p.schedule.tasks
-          .filter((t) => bucketAt(t.at) === "later")
-          .map((t) => currentHourStart(t.at, zone)),
-      ),
-    ),
-  ].sort((a, b) => a - b);
   const historyGroups = useMemo(() => {
     const map = new Map<number, { prepared: Prepared; rows: Row[] }[]>();
     if (!history || !period) return map;
@@ -396,39 +294,132 @@ export function WorkBoard({
     .map(item => ({ slot: item, entries: item.entries, state: item.state, patient: p.patient }))) : [];
   const working = [...allSlots.filter(item => item.state === "unmarked" || item.state === "unknown"), ...manualUnknown];
   const missedCount = working.filter(item => item.state === "unmarked" && bucketAt(item.slot.at) === "overdue").length;
-  const uncertainPast = working.filter(item => item.state === "unknown" && bucketAt(item.slot.at) === "overdue").length;
+  const unmarked = working.filter(item => item.state === "unmarked").length;
   const displayed = working.filter(item => feedFilter === "all" || (item.state === "unmarked" && (feedFilter === "required" || bucketAt(item.slot.at) === "overdue")));
   function compactItems(bucket: "overdue" | "current" | "next" | "later", hour?: number) {
-    return displayed.filter(item => bucketAt(item.slot.at) === bucket && (hour === undefined || currentHourStart(item.slot.at, zone) === hour)).sort((a,b) => a.slot.at - b.slot.at);
+    return displayed.filter(item => bucketAt(item.slot.at) === bucket && (hour === undefined || (item.slot.at >= hour && item.slot.at < hour + HOUR))).sort((a,b) => a.slot.at - b.slot.at);
   }
-  function compactRows(bucket: "overdue" | "current" | "next" | "later", hour?: number) {
+  function compactRows(items: typeof displayed, scope: string, caption: string) {
     const groups = new Map<string, { patient: Patient; rows: Row[] }>();
-    for (const item of compactItems(bucket, hour)) {
+    for (const item of items) {
       const id = JSON.stringify([item.patient.id, item.patient.cardId]);
       const group = groups.get(id) ?? { patient: item.patient, rows: [] };
       group.rows.push({ ...item.slot, at: item.slot.at, warnings: [], scheduled: item.state === "unmarked", undefinedStatus: item.state === "unknown", entries: item.entries });
       groups.set(id, group);
     }
     return [...groups].map(([id, group]) => {
-      const key = `compact:${bucket}:${hour ?? "all"}:${id}`;
+      const key = `compact:${scope}:${id}`;
       const open = expanded.has(key);
+      const { patient } = group;
+      const name = [patient.name, patient.cage].filter(Boolean).join(" · ");
+      const meta = patientMeta(patient);
       return <section className="compact-feed-patient" key={key}>
-        <div className="compact-feed-patient-head">
-          <button type="button" className="compact-feed-patient-photo" aria-label={`Открыть карту пациента ${group.patient.name}`} onClick={() => onOpenPatient(group.patient)}>
-            <PatientPhoto patient={group.patient} demo={demo} animalFallback />
+        <div className="compact-feed-patient-head" data-pinned={open}>
+          <button type="button" className="compact-feed-patient-photo" aria-label={`Открыть карту пациента ${name}`} onClick={() => onOpenPatient(patient)}>
+            <PatientPhoto patient={patient} demo={demo} animalFallback />
           </button>
-          <button type="button" className="compact-feed-patient-toggle" aria-expanded={open} aria-label={`${open ? "Свернуть" : "Раскрыть"} ${group.patient.name}, ${group.rows.length} назначений`} onClick={() => toggle(key)}>
-            <strong>{group.patient.name}</strong><span className="compact-feed-patient-count">{group.rows.length}</span><span aria-hidden="true">{open ? "⌃" : "⌄"}</span>
+          <button
+            type="button"
+            className="compact-feed-patient-toggle"
+            aria-expanded={open}
+            aria-label={`${open ? "Свернуть" : "Раскрыть"} ${name}, ${meta ? meta + ", " : ""}${group.rows.length} назначений, ${caption}`}
+            onClick={() => toggle(key)}
+          >
+            <span className="work-identity">
+              <strong>{name}</strong>
+              {meta && <span>{meta}</span>}
+              {open && <span className="group-hour">{caption}</span>}
+            </span>
+            <span className="compact-feed-patient-count">{group.rows.length}</span>
+            <svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+              <path d={open ? "M4 8h8" : "m4 6 4 4 4-4"} />
+            </svg>
           </button>
+          <button type="button" className="work-card-link" aria-label={`Карта · ${name}`} onClick={() => onOpenPatient(patient)}>Карта</button>
         </div>
-        {open && <WindowedList items={group.rows} id={rowId} render={row => <WorkRow row={row} zone={zone} onSelect={selection => onSelect({ ...selection, patient: group.patient })} />}/>} 
+        {open && <WindowedList items={group.rows} id={rowId} render={row => (
+          <WorkRow row={row} showDate={scope === "overdue"} zone={zone}
+            onSelect={selection => onSelect({ ...selection, patient: group.patient })} />
+        )} />}
       </section>;
     });
   }
-  const compactLaterHours = [...new Set(displayed.filter(item => bucketAt(item.slot.at) === "later").map(item => currentHourStart(item.slot.at, zone)))].sort((a,b) => a-b);
-  const compactPastCount = displayed.filter(item => bucketAt(item.slot.at) === "overdue").length;
+
+  const idlePatients = prepared.filter(
+    p => p.data?.hasData && p.schedule.complete && p.schedule.tasks.length === 0,
+  );
+  const hours = useMemo(() => {
+    if (!period) return [];
+    // A shift starting at e.g. 08:30 also has a final partial clock hour.
+    return hourColumns({ start: currentHourStart(period.start, zone), end: period.end }, zone);
+  }, [period, zone]);
+  const hourOptions = useMemo(() => hours.map(at =>
+    <option value={at} key={at}>{formatTime(at, zone)} · {shortDate(at, zone)}</option>
+  ), [hours, zone]);
+  const currentInShift = !period || (start < period.end && start + HOUR > period.start);
+  const nextInShift = !period || (start + HOUR < period.end && start + 2 * HOUR > period.start);
+  const defaultView = currentInShift ? "current" : period && period.end <= start ? "past" : hours[0] ?? "current";
+  const outsideShift = typeof view === "number" ? !hours.includes(view) : view === "next" && !nextInShift;
+  const selected = view === "current" || outsideShift ? defaultView : view;
+  const earlier = compact ? displayed.filter(item => bucketAt(item.slot.at) === "overdue") : [];
+  const pastCount = compact ? earlier.length : count(taskRows("overdue"));
+  const earlierUnknown = earlier.filter(item => item.state === "unknown").length;
+  const laterItems = compact ? compactItems("later").map(item => item.slot.at)
+    : taskRows("later").flatMap(group => group.rows.map(row => row.at));
+  const laterHours = selected === "later"
+    ? [...new Set(laterItems.map(at => currentHourStart(at, zone)))].sort((a,b) => a-b)
+    : [];
+  const statuses = compact && !history && (
+    <nav className="compact-feed-filters" aria-label="Фильтр заданий">
+      {([["all", "Все", working.length], ["required", "Требуют", unmarked], ["missed", "Пропущенные", missedCount]] as const).map(([value,label,total]) => (
+        <button key={value} className={feedFilter === value ? "active" : ""}
+          aria-pressed={feedFilter === value} onClick={() => {
+            setFeedFilter(value);
+            if (value === "missed") setView("past");
+          }}>{label} · {total}</button>
+      ))}
+    </nav>
+  );
+
+  function timeSection(at: number | null) {
+    const bucket = at === null ? "overdue" : bucketAt(at);
+    // Relative tabs follow the clock without closing a patient's expanded rows.
+    const hour = typeof selected === "number" || selected === "later" ? at ?? undefined : undefined;
+    const scope = hour === undefined ? bucket : `hour:${hour}`;
+    const caption = at === null ? "Прошедшие часы" : `${formatTime(at, zone)} · ${shortDate(at, zone)}`;
+    const individualRows = compact ? [] : taskRows(bucket, hour);
+    const items = compact ? compactItems(bucket, hour) : [];
+    const amount = compact ? items.length : count(individualRows);
+    const unknown = items.filter(item => item.state === "unknown").length;
+    const done = amount === 0 && at !== null && hourDone(at);
+    return (
+      <section className={`time-block ${bucket === "overdue" ? "past" : bucket}-block`} key={at ?? "past"}>
+        {compact ? <>
+          <h2 className="work-time-title">
+            {at === null ? caption : formatTime(at, zone)} · {unknown ? "Задания" : "Без отметки"}
+            <span data-status={done ? "done" : "planned"}>{amount}</span>
+            {at !== null && <small>{shortDate(at, zone)}</small>}
+          </h2>
+          {unknown > 0 && <p className="micro">Без отметки · {amount - unknown} · Статус не определён · {unknown}</p>}
+          {compactRows(items, scope, caption)}
+        </> : amount ? patientRows(scope, individualRows, caption) : (
+          <div className="work-group-heading"><h2>{caption}</h2>{renderFilters?.()}</div>
+        )}
+        {!amount && <p className="work-empty">
+          {done ? "Все рассчитанные назначения имеют отметку" : "Подтверждённых заданий в выборке нет"}
+          {incomplete ? " · см. уточнения" : ""}.
+        </p>}
+      </section>
+    );
+  }
+  function chooseTime(value: TimeView) {
+    setView(value);
+    if (value !== "past" && feedFilter === "missed") setFeedFilter("all");
+  }
+  const pickedHour = selected === "current" ? start : selected === "next" ? start + HOUR : selected;
   return (
     <div className="work-board">
+      {compact && renderFilters?.(statuses)}
       {incomplete && (
         <p className="schedule-alert" role="status">
           Рабочий список неполон
@@ -440,141 +431,70 @@ export function WorkBoard({
           {refreshing.length ? " · обновляются ранее полученные данные" : ""}.
         </p>
       )}
-      {compact && !history ? <>
-        <nav className="compact-feed-filters" aria-label="Фильтр заданий">{([["all", "Все", working.length], ["required", "Требуют", working.filter(x => x.state === "unmarked").length], ["missed", "Пропущенные", missedCount]] as const).map(([value,label,total]) => <button key={value} className={feedFilter === value ? "active" : ""} aria-pressed={feedFilter === value} onClick={() => setFeedFilter(value)}>{label} · {total}</button>)}</nav>
-        <section className="time-block past-block"><button className="time-toggle" aria-expanded={pastOpen} onClick={() => setPastOpen(v=>!v)}>⚠ Пропущенные <span>{missedCount}{feedFilter === "all" && uncertainPast ? ` · не определено: ${uncertainPast}` : ""} {pastOpen ? "⌃" : "⌄"}</span></button>{pastOpen && (compactPastCount ? compactRows("overdue") : <p className="work-empty">Нет назначений.</p>)}</section>
-        {feedFilter !== "missed" && <><section className="time-block current-block"><h2>Сейчас · {formatTime(start,zone)} <span data-status={hourDone(start) ? "done" : "planned"}>{compactItems("current").length}</span></h2>{compactRows("current")}{!compactItems("current").length && hourDone(start) && <p className="work-empty">Все рассчитанные назначения имеют отметку.</p>}</section><section className="time-block next-block"><h2>Следующий час · {formatTime(start + HOUR,zone)} <span data-status={hourDone(start + HOUR) ? "done" : "planned"}>{compactItems("next").length}</span></h2>{compactRows("next")}{!compactItems("next").length && hourDone(start + HOUR) && <p className="work-empty">Все рассчитанные назначения имеют отметку.</p>}</section><section className="time-block later-block"><button className="time-toggle" aria-expanded={laterOpen} onClick={() => setLaterOpen(v=>!v)}>Позже в смене <span>{compactItems("later").length} {laterOpen ? "⌃" : "⌄"}</span></button>{laterOpen && compactLaterHours.map(hour => <div key={hour}><h3>{formatDate(hour,zone)} · {formatTime(hour,zone)}</h3>{compactRows("later",hour)}</div>)}</section></>}
-      </> : history ? (
+      {history ? (
         <section className="work-history">
-          <h2>История отметок</h2>
-          {[...historyGroups]
-            .sort(([a], [b]) => b - a)
-            .map(([hour, groups]) => (
+          <div className="work-group-heading">
+            <h2>История отметок</h2>
+            {individual && renderFilters?.()}
+          </div>
+          {[...historyGroups].sort(([a],[b]) => b - a).map(([hour, groups], position) => {
+            const open = historyOpen.get(hour) ?? (individual && position === 0);
+            return (
               <section key={hour} className="time-block">
-                <button
-                  className="time-toggle"
-                  aria-expanded={historyOpen.has(String(hour))}
-                  onClick={() =>
-                    setHistoryOpen((old) => {
-                      const value = new Set(old);
-                      if (value.has(String(hour))) value.delete(String(hour));
-                      else value.add(String(hour));
-                      return value;
-                    })
-                  }
-                >
-                  {formatDate(hour, zone)} · {formatTime(hour, zone)}{" "}
-                  <span>{count(groups)}</span>
+                <button className="time-toggle" data-pinned={open && individual} aria-expanded={open} onClick={() =>
+                  setHistoryOpen(old => new Map(old).set(hour, !open))
+                }>
+                  {open && individual && groupIdentity(groups[0].prepared.patient)}
+                  {shortDate(hour, zone)} · {formatTime(hour, zone)}
+                  <span>{count(groups)} {open ? "⌃" : "⌄"}</span>
                 </button>
-                {historyOpen.has(String(hour)) &&
-                  patientRows(`history:${hour}`, groups)}
+                {open && (individual ? groups.map(({ prepared: p, rows }) =>
+                  <WindowedList key={p.patient.cardId} items={rows} id={rowId} render={row =>
+                    <WorkRow row={row} zone={zone} onSelect={s => onSelect({ ...s, patient: p.patient })} />
+                  } />
+                ) : patientRows(`history:${hour}`, groups, undefined, hour))}
               </section>
-            ))}
-          {!historyGroups.size && (
-            <p className="work-empty">
-              За выбранный интервал отметок не найдено.
-            </p>
-          )}
+            );
+          })}
+          {!historyGroups.size && <p className="work-empty">За выбранный интервал отметок не найдено.</p>}
         </section>
       ) : (
         <>
-          {overdue.length > 0 && (
-            <section className="time-block past-block">
-              <button
-                className="time-toggle"
-                aria-expanded={pastOpen}
-                onClick={() => setPastOpen((v) => !v)}
-              >
-                Просроченные · прошедшие часы{" "}
-                <span>
-                  {count(overdue)} {pastOpen ? "⌃" : "⌄"}
-                </span>
-              </button>
-              {pastOpen && patientRows("overdue", overdue)}
-            </section>
-          )}
-          <section className="time-block current-block">
-            <h2>
-              Текущий час <time>{formatTime(start, zone)}</time>
-              <span data-status={hourDone(start) ? "done" : "planned"}>
-                {hourDone(start) ? "✓" : count(current)}
-              </span>
-            </h2>
-            {current.length ? (
-              patientRows("current", current)
-            ) : (
-              <p className="work-empty">
-                {hourDone(start)
-                  ? "Все рассчитанные назначения имеют отметку"
-                  : "Подтверждённых заданий нет"}
-                {incomplete ? " · см. уточнения" : ""}.
-              </p>
-            )}
-          </section>
-          <section className="time-block next-block">
-            <h2>
-              Следующий час <time>{formatTime(start + HOUR, zone)}</time>
-              <span data-status={hourDone(start + HOUR) ? "done" : "planned"}>
-                {hourDone(start + HOUR) ? "✓" : count(next)}
-              </span>
-            </h2>
-            {next.length ? (
-              patientRows("next", next)
-            ) : (
-              <p className="work-empty">
-                {hourDone(start + HOUR)
-                  ? "Все рассчитанные назначения имеют отметку"
-                  : "Подтверждённых заданий нет"}
-                {incomplete ? " · см. уточнения" : ""}.
-              </p>
-            )}
-          </section>
-          <section className="time-block later-block">
-            <button
-              className="time-toggle"
-              aria-expanded={laterOpen}
-              onClick={() => setLaterOpen((v) => !v)}
-            >
-              Остаток смены{" "}
-              <span>
-                {count(taskRows("later"))} {laterOpen ? "⌃" : "⌄"}
-              </span>
-            </button>
-            {laterOpen &&
-              (laterHours.length ? (
-                laterHours.map((hour) => (
-                  <details
-                    className="later-hour"
-                    key={hour}
-                    open={openHours.has(hour)}
-                    onToggle={(e) => {
-                      const isOpen = e.currentTarget.open;
-                      setOpenHours((old) => {
-                        const value = new Set(old);
-                        if (isOpen) value.add(hour);
-                        else value.delete(hour);
-                        return value;
-                      });
-                    }}
-                  >
-                    <summary>
-                      {formatDate(hour, zone).slice(0, 6)} ·{" "}
-                      {formatTime(hour, zone)} —{" "}
-                      {count(taskRows("later", hour))}
-                    </summary>
-                    {openHours.has(hour) && (
-                      <div>
-                        {patientRows(`later:${hour}`, taskRows("later", hour))}
-                      </div>
-                    )}
-                  </details>
-                ))
-              ) : (
-                <p className="work-empty">Подтверждённых заданий нет.</p>
-              ))}
-          </section>
+          <nav className="ward-hours" aria-label="Время назначений">
+            <button type="button" className="ward-past" aria-pressed={selected === "past"}
+              aria-label={earlierUnknown ? `Ранее · ${pastCount}, из них статус не определён · ${earlierUnknown}` : undefined}
+              onClick={() => chooseTime("past")}>Ранее<b>{pastCount}{earlierUnknown > 0 && " ?"}</b></button>
+            <button type="button" className="ward-now" disabled={!currentInShift} aria-pressed={selected === "current"}
+              onClick={() => chooseTime("current")}>Сейчас<b>{formatTime(start, zone)}</b></button>
+            <button type="button" className="ward-next" disabled={!nextInShift} aria-pressed={selected === "next"}
+              onClick={() => chooseTime("next")}>Далее<b>{formatTime(start + HOUR, zone)}</b></button>
+            <label className="ward-picker" data-active={typeof selected === "number" || selected === "later"}>
+              <WardIcon name="calendar" size={17}/>Часы
+              <select aria-label="Часы смены" value={typeof selected === "number" || selected === "later" ? selected : ""}
+                onChange={e => chooseTime(e.target.value === "later" ? "later" : Number(e.target.value))}>
+                <option disabled value="">Выберите час</option>
+                <option value="later">Позже в смене · {laterItems.length}</option>
+                {hourOptions}
+              </select>
+            </label>
+          </nav>
+          {compact && feedFilter !== "all" && <button className="ward-reset" onClick={() => setFeedFilter("all")}>
+            {feedFilter === "missed" ? "Пропущенные" : "Требуют отметки"} · Сбросить ×
+          </button>}
+          {pickedHour === "later" ? (
+            <div className="later-block">
+              {individual && laterHours.length > 0 && <div className="work-group-heading">
+                <h2>Позже в смене</h2>{renderFilters?.()}
+              </div>}
+              {laterHours.map(at => timeSection(at))}
+              {!laterHours.length && <div className="work-group-heading">
+                <p className="work-empty">В оставшиеся часы заданий нет.</p>{individual && renderFilters?.()}
+              </div>}
+            </div>
+          ) : timeSection(pickedHour === "past" ? null : pickedHour)}
         </>
       )}
+      {summary}
       {issues > 0 && (
         <section
           className={`schedule-clarification ${issues ? "has-issues" : ""}`}
@@ -634,25 +554,28 @@ export function WorkBoard({
           ))}
         </section>
       )}
-      {!history &&
-        prepared
-          .filter(
-            (p) =>
-              p.data?.hasData &&
-              p.schedule.complete &&
-              p.schedule.tasks.length === 0,
-          )
-          .map((p) => (
-            <div key={p.patient.cardId} className="work-idle-patient">
-              <button
-                className="quiet"
-                onClick={() => onOpenPatient(p.patient)}
-              >
-                {p.patient.name}
-              </button>
-              <span>0 открытых подтверждённых заданий</span>
-            </div>
-          ))}
+      {!history && (compact ? idlePatients.length > 0 && (
+        <details className="time-block idle-patients" open={expanded.has("compact:idle")} onToggle={event => {
+          const open = event.currentTarget.open;
+          setExpanded(old => {
+            if (old.has("compact:idle") === open) return old;
+            const next = new Set(old);
+            if (open) next.add("compact:idle"); else next.delete("compact:idle");
+            return next;
+          });
+        }}>
+          <summary className="time-toggle">Без открытых подтверждённых заданий · {idlePatients.length}</summary>
+          {idlePatients.map(p => <div key={p.patient.cardId} className="work-idle-patient">
+            <button className="quiet" onClick={() => onOpenPatient(p.patient)}>{p.patient.name}</button>
+            <span>0 открытых подтверждённых заданий</span>
+          </div>)}
+        </details>
+      ) : idlePatients.map(p => (
+        <div key={p.patient.cardId} className="work-idle-patient">
+          <button className="quiet" onClick={() => onOpenPatient(p.patient)}>{p.patient.name}</button>
+          <span>0 открытых подтверждённых заданий</span>
+        </div>
+      )))}
     </div>
   );
 }

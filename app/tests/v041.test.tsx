@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { stubWriteFetch as fixtureFetch } from "./writeAccessFixture";
+const stubWriteFetch = (fetcher: (...args: any[]) => Promise<Response>) => fixtureFetch(fetcher, { branchId: "west-branch", departmentId: "surgery-dept" });
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -36,9 +38,7 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.removeAttribute("open");
   };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(() => {
+  stubWriteFetch(vi.fn(() => {
       throw Error("No live requests");
     }),
   );
@@ -154,9 +154,7 @@ function mockServer(raw = [rawMedication()], available = branches) {
     method: string;
     body?: Record<string, unknown>;
   }[] = [];
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
       const method = options.method ?? "GET";
       const body = options.body
         ? JSON.parse(options.body as string)
@@ -301,7 +299,7 @@ it("general feed keeps original state and allows retry after network save error"
   const calls = mockServer([raw]);
   const server = globalThis.fetch;
   let failed = false;
-  vi.stubGlobal("fetch", vi.fn(async (url: string, options: RequestInit) => {
+  stubWriteFetch(vi.fn(async (url: string, options: RequestInit) => {
     if (options.method === "PUT" && !failed) { failed = true; return new Response(null, {status: 500}); }
     return server(url, options);
   }));
@@ -345,6 +343,8 @@ for (const status of ["EXECUTED", "NOT_EXECUTED"] as const)
     expect(writes).toHaveLength(1);
     expect(writes[0].url).toMatch(/\/medical-records\/fake-card\/prescriptions\/lid-revision\/execution-results\/[^/]+$/);
     expect(writes[0].body).toMatchObject({status, hour:iso(at)});
+    if (status === "EXECUTED") expect(writes[0].body?.color).toBe("yellow");
+    else expect(writes[0].body).not.toHaveProperty("color");
     if (status === "EXECUTED") expect(writes[0].body?.comment).toBe("Проверка 🐈");
     else expect(writes[0].body?.reason).toBe("DEVICE_ABSENT");
     expect(calls.slice(calls.indexOf(writes[0]) + 1).some(c => c.method === "GET" && c.url.endsWith("/prescription-chains"))).toBe(true);
@@ -387,7 +387,8 @@ for (const status of ["EXECUTED", "NOT_EXECUTED"] as const)
     expect(cell().style.getPropertyValue("--cell-fill")).toBe(original);
     expect(cell().textContent).toContain(status === "EXECUTED" ? "✓" : "×");
     const written = calls.find((c) => c.method === "PUT")!.body!;
-    expect(written).not.toHaveProperty("color");
+    if (status === "EXECUTED") expect(written.color).toBe(original);
+    else expect(written).not.toHaveProperty("color");
     expect(written.hour).toBe(iso(at));
     expect(written.status).toBe(status);
     if (status === "EXECUTED") {
@@ -415,10 +416,48 @@ for (const status of ["EXECUTED", "NOT_EXECUTED"] as const)
     await click(button("Удалить ошибочную"));
     await click(button("Подтвердить удаление"));
     expect(cell().style.getPropertyValue("--cell-fill")).toBe(original);
-    expect(cell().textContent).toContain("—");
+    expect(cell().querySelector(".cell-status")?.textContent).toBe("○");
+    expect(cell().getAttribute("aria-label")).toContain("Без отметки");
+    expect(cell().querySelector(".grid-color-strip")).not.toBeNull();
     expect(raw.elements[0].color).toBe("yellow");
     expect(calls.some((c) => ["POST", "PATCH"].includes(c.method))).toBe(false);
   });
+it.each([false, true])("inherits the color for a next-hour mark from the individual patient feed (earlier mark: %s)", async (hasPrevious) => {
+  const raw = rawMedication(20);
+  raw.elements[0].color = "lightblue";
+  const previous = {
+    id: "earlier-mark", status: "EXECUTED", hour: iso(at), creationDate: iso(at + 60000),
+    comment: "Учебная отметка", color: "violet",
+  };
+  if (hasPrevious) raw.elements[0].results = [{ ...previous }];
+  else raw.elements[0].dates.start = iso(at + H);
+  const calls = mockServer([raw]);
+  await login();
+  await nav("Пациенты");
+  await click(container.querySelector(".patient-card")!);
+  await click(container.querySelector(".ward-next")!);
+  const next = container.querySelector(".individual-workspace .next-block")!;
+  if (!next.querySelector(".work-item"))
+    await click(next.querySelector(".work-patient-toggle")!);
+  await click(next.querySelector(".work-item")!);
+  await click(button("Отметить выполнение"));
+  await click(button("✓ Выполнено"));
+  const paint = container.querySelector<HTMLInputElement>('[aria-label="Подкрашивать"]')!;
+  expect(paint.checked).toBe(true);
+  expect(container.querySelector('[aria-label="Голубой"]')?.getAttribute("aria-pressed")).toBe("true");
+  await click(button("Сохранить"));
+  const writes = calls.filter((c) => c.method === "PUT");
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body).toMatchObject({ status: "EXECUTED", hour: iso(at + H), color: "lightblue" });
+  expect(raw.elements[0].color).toBe("lightblue");
+  if (hasPrevious) expect(raw.elements[0].results[0]).toEqual(previous);
+  await click(button("Сетка"));
+  const recorded = container.querySelectorAll<HTMLElement>(".hour-cell.done");
+  expect([...recorded].map((c) => c.style.getPropertyValue("--cell-fill"))).toEqual(
+    hasPrevious ? ["violet", "lightblue"] : ["lightblue"],
+  );
+  expect(container.querySelectorAll(".hour-cell.done .grid-color-strip")).toHaveLength(recorded.length);
+});
 for (const value of [10, 20, 40, 50])
   it(`Lidocaine ${value} µg/kg/min is visible in general feed, individual feed, details, and editor`, async () => {
     const calls = mockServer([rawMedication(value)]);

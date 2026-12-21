@@ -1,3 +1,4 @@
+import { WardMenu } from "./WardControls";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Patient } from "./model";
 import { PatientPhoto } from "./PatientPhoto";
@@ -13,8 +14,8 @@ const icons = {
 function Icon({ name }: { name: keyof typeof icons }) {
   return <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">{icons[name]}</svg>;
 }
-export function PatientHero({ patient, demo, onBack, onPhotoEdit, onRefresh, refreshing, showActions, children, belongings }: {
-  patient: Patient; demo: boolean; onBack: () => void; onPhotoEdit?: () => void;
+export function PatientHero({ patient, status, received, demo, onBack, onPhotoEdit, onRefresh, refreshing, showActions, children, belongings }: {
+  patient: Patient; status?: ReactNode; received?: string; demo: boolean; onBack: () => void; onPhotoEdit?: () => void;
   onRefresh: () => void; refreshing: boolean; showActions: boolean; children: ReactNode; belongings: ReactNode;
 }) {
   const [pane, setPane] = useState<Pane | null>(null);
@@ -35,7 +36,15 @@ export function PatientHero({ patient, demo, onBack, onPhotoEdit, onRefresh, ref
   return <section className="patient-hero-section" aria-label="Карточка открытого пациента">
     <div className="patient-hero-service">
       <button type="button" onClick={onBack}>‹ Пациенты</button>
-      <button type="button" aria-label="Дополнительные действия с пациентом" onClick={() => setPane("info")}>⋯</button>
+      {status}
+      <WardMenu className="ward-controls" label="Дополнительные действия с пациентом" title="⋯">
+        {demo && <p className="micro">ДЕМО · Вымышленные данные · без запросов к API</p>}
+        {received && <p className="micro">Получено · {received}</p>}
+        <div className="patient-hero-actions">
+          {([['info','Сведения'],['owner','Владелец'],['belongings','Вещи']] as const).map(([key,label]) => <button type="button" key={key} aria-haspopup="dialog" aria-pressed={pane === key} onClick={() => setPane(key)}><Icon name={key}/><span>{label}</span></button>)}
+          <button type="button" disabled={refreshing} aria-busy={refreshing} onClick={onRefresh}><Icon name="refresh"/><span>Обновить</span></button>
+        </div>
+      </WardMenu>
     </div>
     <div className="patient-hero-photo">
       <PatientPhoto patient={patient} demo={demo} large animalFallback onEdit={onPhotoEdit}/>
@@ -49,10 +58,6 @@ export function PatientHero({ patient, demo, onBack, onPhotoEdit, onRefresh, ref
     <div className="patient-hero-diagnosis">
       <span aria-hidden="true">✚</span>
       <p title={patient.diagnoses || "Диагноз не указан"}>{patient.diagnoses || "Диагноз не указан"}</p>
-    </div>
-    <div className="patient-hero-actions">
-      {([['info','Сведения'],['owner','Владелец'],['belongings','Вещи']] as const).map(([key,label]) => <button type="button" key={key} aria-haspopup="dialog" aria-pressed={pane === key} onClick={() => setPane(key)}><Icon name={key}/><span>{label}</span></button>)}
-      <button type="button" disabled={refreshing} aria-busy={refreshing} onClick={onRefresh}><Icon name="refresh"/><span>Обновить</span></button>
     </div>
     {pane && <dialog ref={dialog} className="bottom-sheet test3-dialog patient-hero-dialog" aria-label={pane ? titles[pane] : "Сведения пациента"} onCancel={e => { e.preventDefault(); setPane(null); }}>
       <div className="sheet-header"><h2>{pane ? titles[pane] : "Сведения"} · {patient.name}</h2><button type="button" className="icon-button" aria-label="Закрыть сведения пациента" onClick={() => setPane(null)}>×</button></div>

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { stubWriteFetch } from "./writeAccessFixture";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -9,8 +10,8 @@ import { STAY_TOKEN_EVENT } from "../src/stayAuth";
 let container: HTMLDivElement;
 let root: Root;
 
-function jwt(exp = Math.floor(Date.now() / 1000) + 3600) {
-  const payload = btoa(JSON.stringify({ exp }))
+function jwt(exp = Math.floor(Date.now() / 1000) + 3600, subject?: string) {
+  const payload = btoa(JSON.stringify({ exp, ...(subject ? { iss: "https://dev-l4aq9wjx.eu.auth0.com/", sub: subject } : {}) }))
     .replace(/=/g, "")
     .replace(/\+/g, "-")
     .replace(/\//g, "_");
@@ -53,7 +54,7 @@ async function remount() {
   await render();
 }
 
-async function stayLogin(token: string) {
+async function stayLogin(token: string, idToken?: string) {
   await render();
   await act(async () => {
     window.dispatchEvent(
@@ -61,6 +62,7 @@ async function stayLogin(token: string) {
         detail: {
           version: 1,
           token,
+          idToken,
           capturedAt: Date.now(),
           expiresAt: Date.now() + 3_600_000,
         },
@@ -79,28 +81,44 @@ function button(name: string) {
 }
 
 it("saves a verified Stay login and restores it after the tab is reopened", async () => {
-  const token = jwt();
-  const fetcher = vi.fn(async () => response());
-  vi.stubGlobal("fetch", fetcher);
-  await stayLogin(token);
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const token = jwt(exp, "test|vet"), idToken = jwt(exp + 300, "test|vet");
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/auth/session")) {
+      const requestHeaders = new Headers(init?.headers);
+      expect(requestHeaders.get("authorization")).toBe(`Bearer ${token}`);
+      expect(requestHeaders.get("x-clevervet-id-token")).toBe(init?.method === "POST" ? idToken : null);
+      return init?.method === "DELETE" ? new Response(null, { status: 204 }) : response(200, { active: true });
+    }
+    expect(url).toBe("https://backend.clevervet.tech/api/branches");
+    return response();
+  });
+  stubWriteFetch(fetcher);
+  await stayLogin(token, idToken);
   expect(JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)!)).toMatchObject({
     version: 1,
     accessToken: token,
   });
+  expect(localStorage.getItem(AUTH_SESSION_KEY)).not.toContain(idToken);
   expect(container.querySelector(".bottom-nav")).not.toBeNull();
 
   await remount();
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/auth/session")).map(([, init]) => init?.method))
+    .toEqual(["POST", "GET"]);
   expect(container.querySelector(".bottom-nav")).not.toBeNull();
   expect(container.querySelector("#jwt")).toBeNull();
+  const settings = [...container.querySelectorAll<HTMLButtonElement>("button")]
+    .find(node => node.textContent?.includes("Настройки"));
+  await act(async () => settings!.click());
+  await act(async () => button("Выйти и очистить данные").click());
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/auth/session")).map(([, init]) => init?.method))
+    .toEqual(["POST", "GET", "DELETE"]);
 });
 
 it("shows restoration instead of flashing the login form", async () => {
   saveSession(jwt(), Date.now() + 3_600_000);
   let resolve!: (value: Response) => void;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
+  stubWriteFetch(vi.fn(
       () =>
         new Promise<Response>((done) => {
           resolve = done;
@@ -116,7 +134,7 @@ it("shows restoration instead of flashing the login form", async () => {
 
 it("clears a restored session on 401 but retains it on 403", async () => {
   saveSession(jwt(), Date.now() + 3_600_000);
-  vi.stubGlobal("fetch", vi.fn(async () => response(401)));
+  stubWriteFetch(vi.fn(async () => response(401)));
   await render();
   expect(localStorage.getItem(AUTH_SESSION_KEY)).toBeNull();
   expect(container.querySelector("#jwt")).not.toBeNull();
@@ -124,7 +142,7 @@ it("clears a restored session on 401 but retains it on 403", async () => {
   await act(async () => root.unmount());
   root = createRoot(container);
   saveSession(jwt(), Date.now() + 3_600_000);
-  vi.stubGlobal("fetch", vi.fn(async () => response(403)));
+  stubWriteFetch(vi.fn(async () => response(403)));
   await render();
   expect(localStorage.getItem(AUTH_SESSION_KEY)).not.toBeNull();
   expect(container.textContent).toContain("Повторить проверку");
@@ -132,9 +150,7 @@ it("clears a restored session on 401 but retains it on 403", async () => {
 
 it("retains a potentially valid session after a temporary network error", async () => {
   saveSession(jwt(), Date.now() + 3_600_000);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => {
+  stubWriteFetch(vi.fn(async () => {
       throw new TypeError("private network detail");
     }),
   );
@@ -145,7 +161,7 @@ it("retains a potentially valid session after a temporary network error", async 
 });
 
 it("explicit logout clears memory and persistent authentication", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => response()));
+  stubWriteFetch(vi.fn(async () => response()));
   await stayLogin(jwt());
   const settings = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
     (node) => node.textContent?.includes("Настройки"),
@@ -158,7 +174,7 @@ it("explicit logout clears memory and persistent authentication", async () => {
 });
 
 it("synchronizes an explicit logout from another tab", async () => {
-  vi.stubGlobal("fetch", vi.fn(async () => response()));
+  stubWriteFetch(vi.fn(async () => response()));
   await stayLogin(jwt());
   await act(async () => {
     window.dispatchEvent(
@@ -177,7 +193,7 @@ it("keeps the verified in-memory session when localStorage is blocked", async ()
   const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new DOMException("Blocked", "SecurityError");
   });
-  vi.stubGlobal("fetch", vi.fn(async () => response()));
+  stubWriteFetch(vi.fn(async () => response()));
   await stayLogin(jwt());
   expect(container.querySelector(".bottom-nav")).not.toBeNull();
   expect(container.textContent).toContain("Safari не разрешил сохранить сессию");
@@ -195,7 +211,7 @@ it("does not accept a competing Stay token while restoration is in progress", as
         resolve = done;
       }),
   );
-  vi.stubGlobal("fetch", fetcher);
+  stubWriteFetch(fetcher);
   await render();
   await act(async () => {
     window.dispatchEvent(
@@ -214,4 +230,41 @@ it("does not accept a competing Stay token while restoration is in progress", as
   expect(JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)!).accessToken).toBe(
     saved,
   );
+});
+
+it.each([30, 120, 180, 300, 900, 1800])('restores a valid session after %s seconds and lifecycle events', async (seconds) => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  stubWriteFetch(vi.fn(async () => response()));
+  await stayLogin(jwt(Math.floor((start + 7_200_000) / 1000)));
+  await act(async () => {
+    window.dispatchEvent(new Event('pagehide'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(seconds * 1000);
+    window.dispatchEvent(new Event('pageshow'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  expect(container.querySelector('.bottom-nav')).not.toBeNull();
+  await remount();
+  expect(container.querySelector('.bottom-nav')).not.toBeNull();
+  vi.useRealTimers();
+});
+
+it('blocks automatic login after logout and allows an explicit new Stay transfer', async () => {
+  const token = jwt();
+  const fetcher = vi.fn(async () => response());
+  stubWriteFetch(fetcher);
+  await stayLogin(token);
+  const settings = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.includes('Настройки'))!;
+  await act(async () => settings.click());
+  await act(async () => button('Выйти и очистить данные').click());
+  const detail = { version: 1, token, capturedAt: Date.now(), expiresAt: Date.now() + 180000 };
+  await act(async () => { window.dispatchEvent(new CustomEvent(STAY_TOKEN_EVENT, { detail })); });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await remount();
+  await act(async () => { window.dispatchEvent(new CustomEvent(STAY_TOKEN_EVENT, { detail })); });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await act(async () => { window.dispatchEvent(new CustomEvent(STAY_TOKEN_EVENT, { detail: { ...detail, manual: true } })); });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(container.querySelector('.bottom-nav')).not.toBeNull();
 });

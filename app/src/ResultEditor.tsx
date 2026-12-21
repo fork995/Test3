@@ -1,9 +1,10 @@
+import { AppointmentHeader } from "./AppointmentHeader";
 import { useEffect, useRef, useState } from "react";
 import { ApiError } from "./api";
 import { clinicalFields, workClinicalFields, clinicalTitle } from "./clinical";
 import { classifySchedule, hasScheduledTaskOn } from "./hourlySummary";
 import { STATUS, safeColor, type Chain } from "./model";
-import { dayKey, formatStamp, formatTime, zonedStart } from "./time";
+import { dayKey, formatTime, zonedStart } from "./time";
 import {
   cellWriteProblem,
   RESULT_REASONS,
@@ -20,6 +21,8 @@ import {
 } from "./resultColors";
 export function ResultEditor({
   initial,
+  demo,
+  defaultPaintColor,
   chain,
   writer,
   onClose,
@@ -28,6 +31,8 @@ export function ResultEditor({
   onExpire,
 }: {
   initial: ResultTarget;
+  demo?: boolean;
+  defaultPaintColor?: string;
   chain: Chain;
   writer: ResultWriter;
   onClose: () => void;
@@ -52,17 +57,21 @@ export function ResultEditor({
   const [reason, setReason] = useState(
     initial.existing?.status === "NOT_EXECUTED" ? initial.existing.reason : "",
   );
-  const [paint, setPaint] = useState(!!initial.existing?.color);
-  const [pickedColor, setPickedColor] = useState<string | null>(
-    initial.existing?.color || null,
-  );
-  const [colorTouched, setColorTouched] = useState(false);
+  const inheritedColor =
+    status === "EXECUTED" && !initial.existing && isResultColor(defaultPaintColor)
+      ? defaultPaintColor
+      : null;
+  const [paintOverride, setPaintOverride] = useState<boolean | null>(null);
+  const [colorOverride, setColorOverride] = useState<string | null>(null);
+  const pickedColor = colorOverride ?? (initial.existing?.color || inheritedColor);
+  const paint = paintOverride ?? (!!initial.existing?.color || inheritedColor !== null);
+  const colorTouched = paintOverride !== null || colorOverride !== null;
   const colorMissing =
     paint &&
     !isResultColor(pickedColor) &&
     !(pickedColor && pickedColor === initial.existing?.color);
   let colorChange: ResultColorChange | undefined;
-  if (colorTouched) {
+  if (colorTouched || inheritedColor !== null) {
     if (!paint) colorChange = { kind: "clear" };
     else if (
       pickedColor !== initial.existing?.color &&
@@ -170,28 +179,17 @@ export function ResultEditor({
         if (!sending.current) onClose();
       }}
     >
-      <div className="sheet-handle" />
-      <header className="sheet-header">
-        <div>
-          <p className="eyebrow">
-            {initial.patient.name} ·{" "}
-            {initial.existing ? "Изменение отметки" : "Новая отметка"}
-          </p>
-          <h2 id="result-title">{clinicalTitle(chain, initial.revision)}</h2>
-        </div>
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Закрыть отметку"
-          disabled={busy}
-          onClick={onClose}
-        >
-          ×
-        </button>
-      </header>
-      <p className="result-time">
-        {formatStamp(chosen, initial.zone)} · {initial.zone}
-      </p>
+      <AppointmentHeader
+        patient={initial.patient}
+        demo={demo}
+        at={chosen}
+        zone={initial.zone}
+        title={initial.existing ? "Изменение отметки" : "Новая отметка"}
+        closeLabel="Закрыть отметку"
+        busy={busy}
+        onClose={onClose}
+      />
+      <h2 id="result-title">{clinicalTitle(chain, initial.revision)}</h2>
       <p className="micro">
         Сейчас:{" "}
         {initial.existing
@@ -358,10 +356,7 @@ export function ResultEditor({
                   type="checkbox"
                   aria-label="Подкрашивать"
                   checked={paint}
-                  onChange={(e) => {
-                    setPaint(e.target.checked);
-                    setColorTouched(true);
-                  }}
+                  onChange={(e) => setPaintOverride(e.target.checked)}
                 />
                 Подкрашивать
               </label>
@@ -381,10 +376,7 @@ export function ResultEditor({
                         aria-label={c.label}
                         title={c.label}
                         aria-pressed={pickedColor === c.value}
-                        onClick={() => {
-                          setPickedColor(c.value);
-                          setColorTouched(true);
-                        }}
+                        onClick={() => setColorOverride(c.value)}
                       >
                         <span aria-hidden="true">
                           {pickedColor === c.value ? "✓" : ""}

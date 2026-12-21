@@ -96,7 +96,7 @@ for (const p of [0, 3])
       b.textContent?.includes("Добавить событие по необходимости"),
     )!;
     expect(button).toBeTruthy();
-    expect(box.textContent).toContain("Назначение");
+    expect(box.textContent).toContain("Версия назначения");
     await act(async () => button.click());
     expect(onEdit).toHaveBeenCalledWith(chain.elements[0], at + H);
     await act(async () =>
@@ -231,4 +231,39 @@ it("off-schedule editor labels unmarked as absence, sends exact selected column 
   );
   expect(save).toHaveBeenCalledOnce();
   expect(save.mock.calls[0][0].at).toBe(at + H);
+});
+
+it("keeps midnight separate from both revision starts and passes the selected instant unchanged", async () => {
+  const { patient } = fixture(1);
+  const midnight = at + 4 * H;
+  const chain = normalizeChains([{
+    id: "series", name: "Измерение", type: "MONITORING",
+    elements: [
+      { id: "first", dates: { start: iso(at), periodicity: 1 }, endDate: iso(at + 2 * H), results: [] },
+      { id: "second", parentId: "first", dates: { start: iso(at + 2 * H), periodicity: 1 }, results: [] },
+    ],
+  }])[0];
+  const onEdit = vi.fn();
+  const index = indexChains([chain])[0];
+  for (const [hour, expectedTime, startTime, revision] of [
+    [at + H, "21:00", "20:00", chain.elements[0]],
+    [midnight, "00:00", "22:00", chain.elements[1]],
+  ] as const) {
+    await act(async () => root.render(
+      <Details selection={{ index, patient, at: hour, entries: [], scheduled: true }}
+        zone="Europe/Moscow" onClose={() => {}} onEdit={onEdit} />,
+    ));
+    const buttons = box.querySelectorAll<HTMLButtonElement>(".add-result");
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].textContent).toBe("Отметить выполнение");
+    expect(box.querySelector(".mark-action small")?.textContent).toMatch(
+      new RegExp(`Начало версии · 19 окт.*${startTime} МСК`),
+    );
+    expect(box.querySelector(".detail-hour")?.textContent).toContain(
+      `${expectedTime} ${hour === midnight ? "20 окт" : "19 окт"}`,
+    );
+    await act(async () => buttons[0].click());
+    expect(onEdit).toHaveBeenLastCalledWith(revision, hour);
+  }
+  expect(onEdit).toHaveBeenCalledTimes(2);
 });

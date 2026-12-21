@@ -62,6 +62,7 @@ export interface TransferReceipt {
 }
 export interface TransferService {
   setEnabled(value: boolean): void;
+  origin(patient: Patient): Location | null;
   move(patient: Patient, to: Location): Promise<TransferReceipt>;
   close(): void;
 }
@@ -73,18 +74,24 @@ export function createTransferService(
   let enabled = false,
     closed = false,
     controller: AbortController | null = null;
+  function origin(patient: Patient): Location | null {
+    const current = context(patient.cardId);
+    return current && patient.cardStatus === "ACTIVE"
+      ? { branchId: current[0], departmentId: current[1] }
+      : null;
+  }
   return {
+    origin,
     setEnabled(value) {
       enabled = value && !closed;
     },
     async move(patient, destination) {
       if (closed || !enabled) throw new TransferError("Disabled");
       if (controller) throw new TransferError("Busy");
-      const original = context(patient.cardId);
-      if (!original || patient.cardStatus !== "ACTIVE")
-        throw new TransferError("Conflict");
-      const from = { branchId: original[0], departmentId: original[1] },
-        to = { ...destination };
+      const from = origin(patient);
+      if (!from) throw new TransferError("Conflict");
+      const original = [from.branchId, from.departmentId] as const;
+      const to = { ...destination };
       const operation = new AbortController();
       controller = operation;
       let sent = false;

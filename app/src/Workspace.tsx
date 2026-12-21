@@ -6,16 +6,17 @@ import { Archive } from "./Archive";
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
 import { ApiError, safeError } from "./api";
-import { cardState, LABELS, type Branch, type Patient } from "./model";
+import { cardState, CATEGORIES, LABELS, type Branch, type Patient } from "./model";
 import { type Source, receivedAt } from "./source";
 import { PrescriptionStore, type CardData } from "./store";
-import { WorkBoard } from "./WorkBoard";
+import { WorkBoard, type TimeView } from "./WorkBoard";
 import { ScheduleDiagnostics } from "./ScheduleDiagnostics";
 import { useOptionalRefresh } from "./useRefresh";
 import { Grid, type Selection } from "./Grid";
@@ -23,6 +24,9 @@ import { Details } from "./Details";
 import { ResultEditor } from "./ResultEditor";
 import { DischargeDialog } from "./DischargeDialog";
 import { TransferDialog } from "./TransferDialog";
+import type { TransferReceipt } from "./transfer";
+import { sameLocation, type WriteScope } from "./writeAccess";
+import { ReadOnlyBanner } from "./ReadOnlyBanner";
 import { BelongingsPanel } from "./BelongingsPanel";
 import { PatientEntityDialog } from "./PatientEntityDialog";
 import { SeverityBadge } from "./patientPresentation";
@@ -31,13 +35,13 @@ import { PatientPhotoDialog } from "./PatientPhotoDialog";
 import { SaveNotice } from "./SaveNotice";
 import { type ResultTarget } from "./resultWriter";
 import { ErrorBox, Loader } from "./ui";
-import { DesktopWorkspace } from "./DesktopWorkspace";
 import {
   readPreferences,
   saveEditingPreference,
   saveDepartmentPreference,
 } from "./preferences";
 import { initialDepartment } from "./departmentSelection";
+import { hasScheduledTaskOn } from "./hourlySummary";
 import {
   deviceZone,
   validZone,
@@ -63,7 +67,8 @@ import {
   currentHourStart,
   summaryForHour,
 } from "./scheduleEngine";
-type Tab = "patients" | "general" | "archive" | "settings";
+import { WardMenu, WardShift, WardNavigation, WardIcon, type Tab } from "./WardControls";
+import { DesktopWorkspace } from "./DesktopWorkspace";
 const FILTERS = [
   ["ALL", "Все назначения"],
   ["MEDICATION", "Препараты"],
@@ -96,6 +101,33 @@ export function Workspace({
   const [preferenceWarning, setPreferenceWarning] = useState("");
   const { branchId, departmentId } = location;
   const branch = branches.find((b) => b.id === branchId);
+  const [arrival, setArrival] = useState<Patient | null>(null);
+  const access = source.writeAccess;
+  const [authorization, setAuthorization] = useState<{ access: typeof access; grant: WriteScope | null }>();
+  const scope = authorization?.access === access ? authorization?.grant : null;
+  useEffect(() => {
+    if (!access) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    void access.scope(controller.signal).then(grant => {
+      if (controller.signal.aborted) return;
+      setAuthorization({ access, grant });
+      if (grant) timer = setTimeout(() => setAuthorization(undefined), Math.min(2147483647, Math.max(0, grant.expiresAt - Date.now())));
+    });
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [access]);
+  useLayoutEffect(() => {
+    access?.select(branchId && departmentId ? { branchId, departmentId } : null);
+    return () => access?.select(null);
+  }, [access, branchId, departmentId]);
+  function arrived(receipt: TransferReceipt) {
+    access?.select(null);
+    setArrival(receipt.patient);
+    setLocation({ ...receipt.destination, notice: "" });
+  }
   const selectors = (
     <section className="selectors compact-selectors">
       <label>
@@ -104,6 +136,8 @@ export function Workspace({
           aria-label="Филиал"
           value={branchId}
           onChange={(e) => {
+            access?.select(null);
+            setArrival(null);
             const next = branches.find((b) => b.id === e.target.value);
             setLocation({
               branchId: next?.id ?? "",
@@ -133,6 +167,9 @@ export function Workspace({
           onChange={(e) => {
             const id = e.target.value;
             if (!branch?.departments.some((d) => d.id === id)) return;
+            if (id === departmentId) return;
+            access?.select(null);
+            setArrival(null);
             setLocation({ branchId: branch.id, departmentId: id, notice: "" });
             setPreferenceWarning(
               saveDepartmentPreference(
@@ -166,7 +203,10 @@ export function Workspace({
       key={`${branchId}/${departmentId}`}
       source={source}
       branches={branches}
-      initialTab={initialTab}
+      initialTab={arrival ? "patients" : initialTab}
+      arrival={arrival}
+      allowWrite={source.demo || (!!scope && scope.expiresAt > Date.now() && sameLocation(scope, location))}
+      onTransferred={arrived}
       branch={branch}
       departmentId={departmentId}
       selectors={selectors}
@@ -211,6 +251,9 @@ function Department({
   branch,
   departmentId,
   selectors,
+  arrival,
+  allowWrite,
+  onTransferred,
   selectionNotice,
   preferenceWarning,
   onExpire,
@@ -222,6 +265,9 @@ function Department({
   branch?: Branch;
   departmentId: string;
   selectors: React.ReactNode;
+  arrival: Patient | null;
+  allowWrite: boolean;
+  onTransferred: (receipt: TransferReceipt) => void;
   selectionNotice: string;
   preferenceWarning: string;
   onExpire: (message?: string) => void;
@@ -230,15 +276,17 @@ function Department({
   const desktopViewport = useDesktopViewport();
   const [detailDiagnostics, setDetailDiagnostics] = useState(false);
   const [overviewOpen, setOverviewOpen] = useState(false);
-  const [writeEnabled, setWriteEnabled] = useState(
+  const [editingEnabled, setEditingEnabled] = useState(
     () => readPreferences(source.demo).editingEnabled,
   );
+  const writeEnabled = allowWrite && editingEnabled;
   const [editingPreferenceWarning, setEditingPreferenceWarning] = useState("");
   const [editing, setEditing] = useState<{
     target: ResultTarget;
     chain: import("./model").Chain;
+    defaultPaintColor?: string;
   } | null>(null);
-  const [writeNotice, setWriteNotice] = useState("");
+  const [writeNotice, setWriteNotice] = useState(arrival ? "Пациент переведён" : "");
   const clearWriteNotice = useCallback(() => setWriteNotice(""), []);
   const [discharging, setDischarging] = useState<Patient | null>(null);
   const [moving, setMoving] = useState<Patient | null>(null);
@@ -252,21 +300,8 @@ function Department({
     action: "create" | PrescriptionAction;
     type?: import("./prescriptions").PrescriptionType;
   } | null>(null);
-  const feedMenu = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const closeOutside = (event: PointerEvent) => {
-      const menu = feedMenu.current;
-      if (menu?.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && feedMenu.current?.open) feedMenu.current.open = false;
-    };
-    document.addEventListener("pointerdown", closeOutside);
-    document.addEventListener("keydown", closeOnEscape);
-    return () => { document.removeEventListener("pointerdown", closeOutside); document.removeEventListener("keydown", closeOnEscape); };
-  }, []);
   const dischargingRef = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     source.prescriptions?.setEnabled(writeEnabled);
     source.results?.setEnabled(writeEnabled);
     source.discharge?.setEnabled(writeEnabled);
@@ -281,13 +316,17 @@ function Department({
     };
   }, [source, writeEnabled]);
   const [tab, setTab] = useState<Tab>(initialTab ?? "general"),
-    [selected, setSelected] = useState<Patient | null>(null),
+    [selected, setSelected] = useState<Patient | null>(arrival),
     [patientActionsOpen, setPatientActionsOpen] = useState(false),
     [mode, setMode] = useState<"feed" | "grid">("feed");
+  const selectedOrigin = selected && source.transfer?.origin(selected);
+  const movingOrigin = moving && source.transfer?.origin(moving);
+  const movingBranch = branches.find(value => value.id === movingOrigin?.branchId);
+  const canTransfer = writeEnabled && sameLocation(selectedOrigin, { branchId: branch?.id ?? "", departmentId });
   const [patients, setPatients] = useState<Patient[]>([]),
     [patientsLoading, setPatientsLoading] = useState(true),
     [patientsError, setPatientsError] = useState(""),
-    [patientsRefresh, setPatientsRefresh] = useState(0),
+    [patientsRefresh, setPatientsRefresh] = useState(arrival ? 1 : 0),
     [patientsTime, setPatientsTime] = useState<number | null>(null),
     [unknown, setUnknown] = useState(false);
   const expire = useRef(onExpire);
@@ -402,17 +441,29 @@ function Department({
     [periods, day, clock, zone, choice, reference],
   );
   const [category, setCategory] = useState("ALL"),
-    [selection, setSelection] = useState<Selection | null>(null),
+    [selection, setSelection] = useState<(Selection & { gridCell?: boolean }) | null>(null),
     [expanded, setExpanded] = useState(new Set<string>()),
     [history, setHistory] = useState(false);
   const select = useCallback(
-    (s: Selection) =>
+    (s: Selection & { gridCell?: boolean }) =>
       setSelection({ ...s, patient: s.patient ?? selected ?? undefined }),
     [selected],
   );
+  const selectGrid = useCallback(
+    (s: Selection) => select({ ...s, gridCell: s.at !== undefined }),
+    [select],
+  );
+  const [departmentTime, setDepartmentTime] = useState<TimeView>("current");
+  const [patientTime, setPatientTime] = useState<TimeView>("current");
+  const cardOpen = tab === "patients" && !!selected;
+  useEffect(() => {
+    // Switching between the list and a card must not inherit the previous scroll.
+    if (window.scrollY) window.scrollTo(0, 0);
+  }, [tab, selected?.cardId, mode, history]);
   const openPatient = (p: Patient, openActions = false) => {
     setSelected(p);
     setPatientActionsOpen(openActions);
+    setPatientTime(tab === "general" && !history ? departmentTime : "current");
     setMode("feed");
     setHistory(false);
     setTab("patients");
@@ -424,6 +475,7 @@ function Department({
       setSelected(null);
       setPatientActionsOpen(false);
     }
+    if (cardOpen) setHistory(false);
     setTab(next);
   };
   const selectedData = selected ? snapshot.get(selected.cardId) : undefined;
@@ -440,6 +492,11 @@ function Department({
     active.some(
       (p) => !["ready", "error"].includes(snapshot.get(p.cardId)?.phase || ""),
     );
+  // Cards without a snapshot have not started loading on a cold Patients screen.
+  const patientSchedulesInFlight = active.some((p) => {
+    const phase = snapshot.get(p.cardId)?.phase;
+    return phase === "queued" || phase === "loading";
+  });
   const extraCategories = useMemo(
     () =>
       [
@@ -522,7 +579,7 @@ function Department({
     setChoice("auto");
   }
   const periodBar = (
-    <>
+    <WardShift period={period} now={now} zone={zone}>
       <div className="day-nav compact-day">
         <button
           className="icon-button"
@@ -540,7 +597,7 @@ function Department({
           </b>
           <small>
             {period
-              ? `${formatTime(period.start, zone)} → ${formatDate(period.end, zone)} ${formatTime(period.end, zone)}`
+              ? `${formatTime(period.start, zone)} → ${tab === "general" && formatDate(period.start, zone) === formatDate(period.end, zone) ? "" : formatDate(period.end, zone) + " "}${formatTime(period.end, zone)}`
               : "Откройте настройки времени"}
           </small>
         </div>
@@ -559,13 +616,14 @@ function Department({
         <button className="quiet small" onClick={today}>
           Текущая смена
         </button>
-        <span>{zone}</span>
+        <span>{tab === "general" && zone === "Europe/Moscow" ? "МСК" : zone}</span>
       </div>
-    </>
+    </WardShift>
   );
+  const categories = [...FILTERS, ...extraCategories.map((c) => [c, LABELS[c] || c])];
   const filters = (
     <nav className="category-tabs" aria-label="Категории назначений">
-      {[...FILTERS, ...extraCategories.map((c) => [c, LABELS[c] || c])].map(
+      {categories.map(
         ([value, label]) => (
           <button
             key={value}
@@ -578,6 +636,14 @@ function Department({
         ),
       )}
     </nav>
+  );
+  const filterLabel = category === "ALL" ? "Все категории" :
+    categories.find(([value]) => value === category)?.[1] || category;
+  const categoryMenu = (status?: React.ReactNode) => (
+    <WardMenu className="feed-extra ward-category" label={`Категория назначений · ${filterLabel}`}
+      title={<><WardIcon name="filter" size={17}/>{filterLabel}<WardIcon name="down" size={15}/></>}>
+      <div className="feed-extra-panel">{filters}{status}</div>
+    </WardMenu>
   );
   const individualPatients = useMemo(
     () => (selected ? [selected] : []),
@@ -605,12 +671,12 @@ function Department({
         ) || null,
       );
   }, [complete, errors, lastSuccess, patientsTime, active, snapshot]);
-  async function refreshDepartment() {
+  async function refreshDepartment(fromPatients = false) {
     if (
       refreshingRef.current ||
       dischargingRef.current ||
       patientsLoading ||
-      pending ||
+      (fromPatients ? patientSchedulesInFlight : pending) ||
       !branch ||
       !departmentId
     )
@@ -671,55 +737,20 @@ function Department({
       </button>
     </div>
   );
-  const patientActions = selected && source.discharge && cardState(selected) === "active" ? (
-    <details
-      className="patient-actions"
-      open={patientActionsOpen}
-      onToggle={(event) => setPatientActionsOpen(event.currentTarget.open)}
-    >
+  const generalFilters = (status?: React.ReactNode) => (
+    <div className="ward-category-line">
+      {categoryMenu(status)}
+      <span>{branch?.departments.find(d => d.id === departmentId)?.name}</span>
+    </div>
+  );
+  const desktopPatientActions = selected && source.discharge && cardState(selected) === "active" ? (
+    <details className="patient-actions" open={patientActionsOpen} onToggle={(event) => setPatientActionsOpen(event.currentTarget.open)}>
       <summary>Действия с пациентом</summary>
-      <p className="micro">
-        Завершение лечения выполняется отдельно от отметок назначений.
-      </p>
-      <button
-        className="secondary danger-text"
-        disabled={!writeEnabled || patientsLoading || refreshingAll || !!editing}
-        onClick={() => {
-          dischargingRef.current = true;
-          setDischarging(selected);
-          setWriteNotice("");
-        }}
-      >
-        Завершить лечение
-      </button>
-      {source.transfer && (
-        <button
-          className="secondary"
-          disabled={!writeEnabled || patientsLoading || refreshingAll || !!editing}
-          onClick={() => {
-            dischargingRef.current = true;
-            setMoving(selected);
-            setWriteNotice("");
-          }}
-        >
-          Перевести в другое отделение
-        </button>
-      )}
-      {source.entities && (
-        <button
-          className="quiet small danger-text"
-          disabled={!writeEnabled || patientsLoading || refreshingAll || !!editing}
-          onClick={() => {
-            dischargingRef.current = true;
-            setPatientEntity({ patient: selected });
-          }}
-        >
-          Удалить пациента
-        </button>
-      )}
-      {!writeEnabled && (
-        <p className="micro">Редактирование отключено в настройках.</p>
-      )}
+      <p className="micro">Завершение лечения выполняется отдельно от отметок назначений.</p>
+      <button className="secondary danger-text" disabled={!writeEnabled || patientsLoading || refreshingAll || !!editing} onClick={() => { dischargingRef.current = true; setDischarging(selected); setWriteNotice(""); }}>Завершить лечение</button>
+      {source.transfer && <button className="secondary" disabled={!canTransfer || patientsLoading || refreshingAll || !!editing} onClick={() => { dischargingRef.current = true; if (canTransfer) setMoving(selected); setWriteNotice(""); }}>Перевести в другое отделение</button>}
+      {source.entities && <button className="quiet small danger-text" disabled={!writeEnabled || patientsLoading || refreshingAll || !!editing} onClick={() => { dischargingRef.current = true; setPatientEntity({ patient: selected }); }}>Удалить пациента</button>}
+      {allowWrite && !writeEnabled && <p className="micro">Редактирование отключено в настройках.</p>}
     </details>
   ) : null;
   const desktopOverview = selected ? (
@@ -730,28 +761,10 @@ function Department({
         <div><span>Возраст</span><strong>Нет в данных API</strong></div>
         <div><span>Номер карты</span><strong>{selected.cardId || "Не указан"}</strong></div>
       </section>
-      <section className="desktop-overview-section">
-        <h3>Диагноз</h3>
-        <p>{selected.diagnoses || "Диагноз не указан"}</p>
-      </section>
-      <section className="desktop-overview-section">
-        <h3>Владелец</h3>
-        <p>{selected.ownerName || "Данные не указаны"}</p>
-      </section>
-      {patientActions}
-      {source.entities && (
-        <section className="desktop-overview-section">
-          <h3>Вещи пациента</h3>
-          <BelongingsPanel
-            key={`desktop-${selected.id}`}
-            patientId={selected.id}
-            service={source.entities}
-            enabled={writeEnabled}
-            zone={zone}
-            onExpire={() => expire.current()}
-          />
-        </section>
-      )}
+      <section className="desktop-overview-section"><h3>Диагноз</h3><p>{selected.diagnoses || "Диагноз не указан"}</p></section>
+      <section className="desktop-overview-section"><h3>Владелец</h3><p>{selected.ownerName || "Данные не указаны"}</p></section>
+      {desktopPatientActions}
+      {source.entities && <section className="desktop-overview-section"><h3>Вещи пациента</h3><BelongingsPanel key={`desktop-${selected.id}`} patientId={selected.id} service={source.entities} enabled={writeEnabled} zone={zone} onExpire={() => expire.current()} /></section>}
     </div>
   ) : null;
   const desktopAppointments = selected ? (
@@ -761,146 +774,39 @@ function Department({
         <button className={mode === "feed" ? "active" : ""} aria-pressed={mode === "feed"} onClick={() => setMode("feed")}>Лента</button>
         <button className={mode === "grid" ? "active" : ""} aria-pressed={mode === "grid"} onClick={() => setMode("grid")}>Сетка</button>
       </div>
-      {filters}
+      {categoryMenu()}
       {mode === "feed" && viewFilter}
-      {source.prescriptions && (
-        <button
-          className="secondary small"
-          disabled={!writeEnabled || !selectedData?.hasData || !!editing}
-          onClick={() => {
-            dischargingRef.current = true;
-            setPrescriptionEdit({ patient: selected, action: "create" });
-            setWriteNotice("");
-          }}
-        >
-          + Назначение
-        </button>
-      )}
       <DataState data={selectedData} onRetry={() => void store.request(selected.cardId, true)} />
       {selectedData && (selectedData.hasData || selectedData.phase === "ready") && (
-        <>
-          <p className="data-received">
-            Получено {selectedData.receivedAt ? formatStamp(selectedData.receivedAt, zone) : "в локальном демо"}
-          </p>
-          {mode === "feed" ? (
-            <WorkBoard
-              individual
-              patients={[selected]}
-              snapshot={snapshot}
-              period={period}
-              zone={zone}
-              now={now}
-              category={category}
-              demo={source.demo}
-              history={history}
-              expanded={expanded}
-              setExpanded={setExpanded}
-              onSelect={select}
-              onOpenPatient={openPatient}
-              onRetry={(card) => void store.request(card, true)}
-            />
-          ) : period ? (
-            <>
-              <span className="grid-legend">✓ выполнено · × не выполнено · — нет результата · ? статус неизвестен · число — несколько результатов</span>
-              <Grid
-                category={category}
-                onCreate={source.prescriptions && writeEnabled && !editing ? (type) => {
-                  dischargingRef.current = true;
-                  setPrescriptionEdit({ patient: selected, action: "create", type });
-                  setWriteNotice("");
-                } : undefined}
-                patientName={selected.name}
-                key={`desktop-${period.key}:${category}`}
-                indexes={selectedData.indexes.filter((item) => category === "ALL" || item.chain.type === category)}
-                start={period.start}
-                end={period.end}
-                zone={zone}
-                now={now}
-                onSelect={select}
-              />
-            </>
-          ) : <p className="notice">Укажите интервал в настройках.</p>}
-        </>
+        mode === "feed" ? (
+          <WorkBoard individual view={patientTime} setView={setPatientTime} renderFilters={categoryMenu} patients={individualPatients} snapshot={snapshot} period={period} zone={zone} now={now} category={category} demo={source.demo} history={history} expanded={expanded} setExpanded={setExpanded} onSelect={select} onOpenPatient={openPatient} onRetry={(card) => void store.request(card, true)} />
+        ) : period ? (
+          <Grid readOnly={!allowWrite} category={category} onCreate={source.prescriptions && writeEnabled && !editing ? (type) => { dischargingRef.current = true; setPrescriptionEdit({ patient: selected, action: "create", type }); setWriteNotice(""); } : undefined} controls={{ patient: selected, categories, onCategoryChange: setCategory }} key={`desktop-${period.key}:${category}`} indexes={selectedData.indexes.filter((item) => category === "ALL" || item.chain.type === category)} start={period.start} end={period.end} zone={zone} now={now} onSelect={selectGrid} />
+        ) : <p className="notice">Укажите интервал в настройках.</p>
       )}
     </div>
   ) : null;
   const desktopHistory = selected ? (
     <div className="desktop-history">
       <p className="micro">История отметок за выбранный интервал.</p>
-      <WorkBoard
-        individual
-        patients={[selected]}
-        snapshot={snapshot}
-        period={period}
-        zone={zone}
-        now={now}
-        category={category}
-        demo={source.demo}
-        history
-        expanded={expanded}
-        setExpanded={setExpanded}
-        onSelect={select}
-        onOpenPatient={openPatient}
-        onRetry={(card) => void store.request(card, true)}
-      />
+      <WorkBoard individual view={patientTime} setView={setPatientTime} renderFilters={categoryMenu} patients={individualPatients} snapshot={snapshot} period={period} zone={zone} now={now} category={category} demo={source.demo} history expanded={expanded} setExpanded={setExpanded} onSelect={select} onOpenPatient={openPatient} onRetry={(card) => void store.request(card, true)} />
     </div>
   ) : null;
   const desktopPhotos = selected ? (
     <div className="desktop-photos">
-      <div className="desktop-photo-frame">
-        <PatientPhoto patient={selected} demo={source.demo} large animalFallback />
-      </div>
+      <div className="desktop-photo-frame"><PatientPhoto patient={selected} demo={source.demo} large animalFallback /></div>
       <h3>{selected.photo ? "Фотография пациента" : "Фотография не загружена"}</h3>
       <p className="micro">Используется существующий механизм работы с фотографией пациента.</p>
-      {writeEnabled && (
-        <button type="button" className="secondary" onClick={() => setPhotoPatient(selected)}>
-          {selected.photo ? "Заменить фотографию" : "Добавить фотографию"}
-        </button>
-      )}
+      {writeEnabled && <button type="button" className="secondary" onClick={() => setPhotoPatient(selected)}>{selected.photo ? "Заменить фотографию" : "Добавить фотографию"}</button>}
       {!writeEnabled && <p className="micro">Изменение фотографий отключено в настройках.</p>}
     </div>
   ) : null;
   return (
     <>
-      {desktopViewport && <DesktopWorkspace
-        tab={tab}
-        branches={branches}
-        branch={branch}
-        departmentId={departmentId}
-        selectors={selectors}
-        onTab={changeTab}
-        onLogout={onLogout}
-        patients={patients}
-        visible={visible}
-        selected={selected}
-        selectedData={selectedData}
-        demo={source.demo}
-        loading={patientsLoading}
-        error={patientsError}
-        showUnknown={unknown}
-        unknownCount={unknownPatients.length}
-        onShowUnknown={setUnknown}
-        onSelect={(patient) => openPatient(patient)}
-        onRefresh={() => setPatientsRefresh((n) => n + 1)}
-        refreshing={refreshingAll}
-        onAdd={source.entities && branch && departmentId ? () => {
-          dischargingRef.current = true;
-          setPatientEntity({});
-        } : undefined}
-        canAdd={!!source.entities && !!branch && !!departmentId && writeEnabled && !patientsLoading && !refreshingAll}
-        onClearSelection={() => {
-          setSelected(null);
-          setPatientActionsOpen(false);
-        }}
-        patientContent={{
-          overview: desktopOverview,
-          prescriptions: desktopAppointments,
-          history: desktopHistory,
-          photos: desktopPhotos,
-        }}
-      />}
+      {desktopViewport && <DesktopWorkspace tab={tab} branches={branches} branch={branch} departmentId={departmentId} selectors={selectors} onTab={changeTab} onLogout={onLogout} patients={patients} visible={visible} selected={selected} selectedData={selectedData} demo={source.demo} loading={patientsLoading} error={patientsError} showUnknown={unknown} unknownCount={unknownPatients.length} onShowUnknown={setUnknown} onSelect={openPatient} onRefresh={() => void refreshDepartment(true)} refreshing={refreshingAll} onAdd={source.entities && branch && departmentId ? () => { dischargingRef.current = true; setPatientEntity({}); } : undefined} canAdd={!!source.entities && !!branch && !!departmentId && writeEnabled && !patientsLoading && !refreshingAll} onClearSelection={() => { setSelected(null); setPatientActionsOpen(false); }} patientContent={{ overview: desktopOverview, prescriptions: desktopAppointments, history: desktopHistory, photos: desktopPhotos }} />}
+      {!allowWrite && <ReadOnlyBanner />}
       <main
-        className={`workspace mobile-workspace ${selected && tab === "patients" ? "individual-workspace test3-patient" : ""} ${tab !== "patients" ? "desktop-secondary" : ""}`}
+        className={`workspace mobile-workspace ${cardOpen ? "individual-workspace test3-patient" : tab === "general" ? "ward-general" : ""}`}
       >
         {selectionNotice && tab !== "archive" && (
           <section className="panel" aria-label="Выбор отделения">
@@ -914,7 +820,7 @@ function Department({
           message={writeNotice}
           onExpire={clearWriteNotice}
         />
-        {source.demo && (
+        {source.demo && tab !== "general" && !cardOpen && (
           <p className="demo-banner">
             ДЕМО · Вымышленные данные · без запросов к API
           </p>
@@ -980,14 +886,10 @@ function Department({
                   <input
                     type="checkbox"
                     aria-label="Разрешить редактирование"
+                    disabled={!allowWrite}
                     checked={writeEnabled}
                     onChange={(e) => {
-                      source.prescriptions?.setEnabled(e.target.checked);
-                      source.results!.setEnabled(e.target.checked);
-                      source.discharge?.setEnabled(e.target.checked);
-                      source.transfer?.setEnabled(e.target.checked);
-                      source.entities?.setEnabled(e.target.checked);
-                      setWriteEnabled(e.target.checked);
+                      setEditingEnabled(e.target.checked);
                       setWriteNotice("");
                       setEditingPreferenceWarning(
                         saveEditingPreference(e.target.checked, source.demo)
@@ -1001,7 +903,7 @@ function Department({
                 <p className="micro">
                   {source.demo
                     ? "Только вымышленные данные; изменения остаются в памяти демо."
-                    : "Отметки выполнения и выписка с отдельным подтверждением. Сами назначения, дозы и расписание не меняются. Права доступа проверяются сервером."}
+                    : "Изменения назначений, отметок и выписка требуют подтверждения. Права доступа проверяются сервером."}
                 </p>
                 {editingPreferenceWarning && (
                   <p className="micro warning">{editingPreferenceWarning}</p>
@@ -1214,7 +1116,7 @@ function Department({
               <div className="patient-home-actions">
                 <span className="patient-count" aria-label={`Пациентов: ${patientsLoading || patientsError || !departmentId ? "данные недоступны" : active.length}`}>{patientsLoading || patientsError || !departmentId ? "…" : active.length}</span>
                 {source.entities && branch && departmentId && <button type="button" className="patient-header-button" aria-label="Добавить пациента" disabled={!writeEnabled || patientsLoading || refreshingAll} onClick={() => { dischargingRef.current = true; setPatientEntity({}); }}>+</button>}
-                <button className="patient-refresh" disabled={patientsLoading || refreshingAll || !departmentId} onClick={() => setPatientsRefresh((n) => n + 1)} aria-label="Обновить пациентов" title="Обновить пациентов">↻</button>
+                <button type="button" className="patient-refresh" aria-busy={refreshingAll} disabled={patientSchedulesInFlight || patientsLoading || refreshingAll || !departmentId} onClick={() => void refreshDepartment(true)} aria-label="Обновить пациентов" title="Обновить пациентов">{refreshingAll ? "…" : "↻"}</button>
               </div>
             </div>
             {unknownPatients.length > 0 && (
@@ -1323,7 +1225,11 @@ function Department({
         ) : selected && tab === "patients" ? (
           <>
             <PatientHero patient={selected} demo={source.demo} showActions={patientActionsOpen}
-              onBack={() => { setSelected(null); setPatientActionsOpen(false); }}
+              received={selectedData?.receivedAt ? formatStamp(selectedData.receivedAt, zone) : undefined}
+              status={<span className="ward-sync" data-stale={!selectedData?.receivedAt || selectedData.phase !== "ready"}>
+                {source.demo ? "Демо · " : "Получено · "}{selectedData?.receivedAt ? formatTime(selectedData.receivedAt, zone) : "—"}
+              </span>}
+              onBack={() => changeTab("patients")}
               onPhotoEdit={writeEnabled ? () => setPhotoPatient(selected) : undefined}
               onRefresh={() => void store.request(selected.cardId, true)}
               refreshing={selectedData?.phase === "queued" || selectedData?.phase === "loading"}
@@ -1370,14 +1276,14 @@ function Department({
                   <button
                     className="secondary"
                     disabled={
-                      !writeEnabled ||
+                      !canTransfer ||
                       patientsLoading ||
                       refreshingAll ||
                       !!editing
                     }
                     onClick={() => {
                       dischargingRef.current = true;
-                      setMoving(selected);
+                      if (canTransfer) setMoving(selected);
                       setWriteNotice("");
                     }}
                   >
@@ -1401,45 +1307,16 @@ function Department({
                     Удалить пациента
                   </button>
                 )}
-                {!writeEnabled && (
+                {allowWrite && !writeEnabled && (
                   <p className="micro">
                     Редактирование отключено в настройках.
                   </p>
                 )}
               </details>
             )}
-            </PatientHero>            {periodBar}
-            <div className="view-switch" aria-label="Вид назначений">
-              <button
-                className={mode === "feed" ? "active" : ""}
-                aria-pressed={mode === "feed"}
-                onClick={() => setMode("feed")}
-              >
-                Лента
-              </button>
-              <button
-                className={mode === "grid" ? "active" : ""}
-                aria-pressed={mode === "grid"}
-                onClick={() => setMode("grid")}
-              >
-                Сетка
-              </button>
-            </div>
-            <details className="test3-category-menu"><summary>{FILTERS.find(([value]) => value === category)?.[1] || "Категории"} ▾</summary>{filters}</details>
-            {mode === "feed" && viewFilter}
-            {source.prescriptions && (
-              <button
-                className="secondary small"
-                disabled={!writeEnabled || !selectedData?.hasData || !!editing}
-                onClick={() => {
-                  dischargingRef.current = true;
-                  setPrescriptionEdit({ patient: selected, action: "create" });
-                  setWriteNotice("");
-                }}
-              >
-                + Назначение
-              </button>
-            )}
+            </PatientHero>
+            {periodBar}
+            {(!selectedData?.hasData && selectedData?.phase !== "ready" || !period && mode === "grid") && categoryMenu()}
             <DataState
               data={selectedData}
               onRetry={() => void store.request(selected.cardId, true)}
@@ -1447,15 +1324,12 @@ function Department({
             {selectedData &&
               (selectedData.hasData || selectedData.phase === "ready") && (
                 <>
-                  <p className="data-received">
-                    Получено{" "}
-                    {selectedData.receivedAt
-                      ? formatStamp(selectedData.receivedAt, zone)
-                      : "в локальном демо"}
-                  </p>
                   {mode === "feed" ? (
                     <WorkBoard
                       individual
+                      view={patientTime}
+                      setView={setPatientTime}
+                      renderFilters={categoryMenu}
                       patients={individualPatients}
                       snapshot={snapshot}
                       period={period}
@@ -1471,30 +1345,26 @@ function Department({
                       onRetry={(card) => void store.request(card, true)}
                     />
                   ) : period ? (
-                    <>
-                      <span className="grid-legend">
-                        ✓ выполнено · × не выполнено · — нет результата · ? статус неизвестен · число — несколько результатов
-                      </span>
-                      <Grid
-                        category={category}
-                        onCreate={source.prescriptions && writeEnabled && !editing ? (type) => {
-                          dischargingRef.current = true;
-                          setPrescriptionEdit({patient: selected, action: "create", type});
-                          setWriteNotice("");
-                        } : undefined}
-                        patientName={selected.name}
-                        key={`${period.key}:${category}`}
-                        indexes={selectedData.indexes.filter(
-                          (i) =>
-                            category === "ALL" || i.chain.type === category,
-                        )}
-                        start={period.start}
-                        end={period.end}
-                        zone={zone}
-                        now={now}
-                        onSelect={select}
-                      />
-                    </>
+                    <Grid
+                      readOnly={!allowWrite}
+                      category={category}
+                      onCreate={source.prescriptions && writeEnabled && !editing ? (type) => {
+                        dischargingRef.current = true;
+                        setPrescriptionEdit({patient: selected, action: "create", type});
+                        setWriteNotice("");
+                      } : undefined}
+                      controls={{ patient: selected, categories, onCategoryChange: setCategory }}
+                      key={period.key}
+                      indexes={selectedData.indexes.filter(
+                        (i) =>
+                          category === "ALL" || i.chain.type === category,
+                      )}
+                      start={period.start}
+                      end={period.end}
+                      zone={zone}
+                      now={now}
+                      onSelect={selectGrid}
+                    />
                   ) : (
                     <p className="notice">Укажите интервал в настройках.</p>
                   )}
@@ -1503,32 +1373,26 @@ function Department({
           </>
         ) : (
           <>
-            <div className="page-title compact-title general-feed-heading">
-              <h1>Общая лента</h1>
-              <button type="button" className="patient-refresh feed-refresh" aria-label={refreshingAll ? "Обновление общей ленты" : "Обновить общую ленту"} title="Обновить общую ленту" aria-busy={refreshingAll} disabled={pending || refreshingAll || !departmentId} onClick={() => void refreshDepartment()}>{refreshingAll ? "…" : "↻"}</button>
-              <details className="feed-extra" ref={feedMenu}>
-                <summary aria-label="Дополнительные фильтры"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M8 4v6m8 4v6"/></svg></summary>
-                <div className="feed-extra-panel" onClick={(event) => {
-                  const target = event.target;
-                  if (target instanceof Element && target.closest(".category-tabs button, .work-view-filter button")) {
-                    if (feedMenu.current) feedMenu.current.open = false;
-                  }
-                }}>
-                  <p className="micro">{branch?.name} · {branch?.departments.find(d => d.id === departmentId)?.name}</p>
-                  {filters}
-                  {viewFilter}
-                  <button className="secondary small" disabled={pending || refreshingAll || !departmentId} onClick={() => void refreshDepartment()}>Обновить</button>
-                </div>
-              </details>
+            <div className="general-feed-heading">
+              <h1><WardIcon name="patients" size={24}/>Общая лента</h1>
+              <span className="ward-sync" role="status" data-stale={!lastSuccess || !complete || errors > 0 || refreshingAll}>
+                {source.demo ? "Демо · " : ""}{refreshingAll ? "Обновление…" : lastSuccess ? formatTime(lastSuccess, zone) : "Загрузка…"}
+              </span>
+              <WardMenu className="ward-controls" label="Режим ленты и обновление" title="⋯">
+                <p className="micro">{branch?.name} · {branch?.departments.find(d => d.id === departmentId)?.name}</p>
+                {source.demo && <p className="micro">ДЕМО · Вымышленные данные · без запросов к API</p>}
+                {viewFilter}
+                <p className="refresh-status">
+                  {lastSuccess ? `Успешное обновление: ${formatStamp(lastSuccess, zone)}` : "Получение данных…"}
+                  {autoRefresh ? " · авто 60 с" : ""}
+                </p>
+                <button type="button" className="secondary feed-refresh" aria-label="Обновить общую ленту"
+                  aria-busy={refreshingAll} disabled={pending || refreshingAll || !departmentId}
+                  onClick={() => void refreshDepartment()}>Обновить</button>
+              </WardMenu>
             </div>
-            <div className="general-period">{periodBar}</div>
-            <p className="refresh-status" role="status">
-              {refreshingAll ? "Обновление… " : ""}
-              {lastSuccess
-                ? `Успешное обновление: ${formatTime(lastSuccess, zone)}`
-                : "Получение данных…"}
-              {autoRefresh ? " · авто 60 с" : ""}
-            </p>
+            {periodBar}
+            {!active.length && generalFilters()}
             {patientsError && (
               <p className="schedule-alert" role="status">
                 Список пациентов не обновлён. Отображаются ранее полученные
@@ -1562,6 +1426,25 @@ function Department({
             {active.length > 0 && (
               <WorkBoard
                 compact
+                view={departmentTime}
+                setView={setDepartmentTime}
+                renderFilters={generalFilters}
+                summary={period && (
+                  <HourlyOverview
+                    open={overviewOpen}
+                    onToggle={setOverviewOpen}
+                    patients={active}
+                    schedules={patientSchedules}
+                    snapshot={snapshot}
+                    period={period}
+                    zone={zone}
+                    now={now}
+                    onPatient={(p) => {
+                      openPatient(p);
+                      setMode("grid");
+                    }}
+                  />
+                )}
                 patients={active}
                 snapshot={snapshot}
                 period={period}
@@ -1577,22 +1460,7 @@ function Department({
                 onRetry={(card) => void store.request(card, true)}
               />
             )}
-            {period && active.length > 0 && (
-              <HourlyOverview
-                open={overviewOpen}
-                onToggle={setOverviewOpen}
-                patients={active}
-                schedules={patientSchedules}
-                snapshot={snapshot}
-                period={period}
-                zone={zone}
-                now={now}
-                onPatient={(p) => {
-                  openPatient(p);
-                  setMode("grid");
-                }}
-              />
-            )}
+
           </>
         )}
         {tab !== "settings" && tab !== "archive" && patientsLoading && (
@@ -1617,38 +1485,37 @@ function Department({
             </p>
           )}
       </main>
-      <nav className="bottom-nav" aria-label="Основная навигация">
-        {(
-          [
-            ["patients", "Пациенты", "👥"],
-            ["general", "Общая лента", "≡"],
-            ["archive", "Архив", "▣"],
-            ["settings", "Настройки", "⚙"],
-          ] as const
-        ).map(([value, label]) => (
-          <button
-            key={value}
-            className={tab === value ? "active" : ""}
-            aria-current={tab === value ? "page" : undefined}
-            onClick={() => changeTab(value)}
-          >
-            <span aria-hidden="true" className="nav-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{value === "patients" ? <><circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5v1"/></> : value === "general" ? <><path d="M9 5h12M9 12h12M9 19h12"/><circle cx="4" cy="5" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="19" r="1"/></> : value === "archive" ? <><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></> : <><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.4 1a7 7 0 0 0-1.7-1L14.5 3h-5l-.3 3.1a7 7 0 0 0-1.7 1l-2.4-1-2 3.4L5 11a7 7 0 0 0 0 2l-1.9 1.5 2 3.4 2.4-1a7 7 0 0 0 1.7 1l.3 3.1h5l.3-3.1a7 7 0 0 0 1.7-1l2.4 1 2-3.4L19 13a7 7 0 0 0 0-1Z"/></>}</svg></span>
-            {label}
-            {value === "settings" && warningCount > 0 && (
-              <small
-                className="nav-warning"
-                aria-label={`Предупреждений: ${warningCount}`}
-              >
-                !
-              </small>
-            )}
-          </button>
-        ))}
-      </nav>
-      {photoPatient && (
+      <WardNavigation tab={tab} onTab={changeTab} warnings={warningCount}
+        cardView={cardOpen ? mode === "grid" ? "grid" : history ? "history" : "feed" : null}
+        onView={view => {
+          setMode(view === "grid" ? "grid" : "feed");
+          setHistory(view === "history");
+        }}
+        canAdd={!!source.prescriptions && writeEnabled && !!selectedData?.hasData && !editing}
+        onAdd={() => {
+          if (!selected || !source.prescriptions) return;
+          dischargingRef.current = true;
+          setPrescriptionEdit({ patient: selected, action: "create" });
+          setWriteNotice("");
+        }}
+      />
+      {photoPatient && writeEnabled && (
         <PatientPhotoDialog
           patient={photoPatient}
           onClose={() => setPhotoPatient(null)}
+          upload={source.uploadPhoto && branch && departmentId ? (id, jpeg) => source.uploadPhoto!(id, jpeg, branch.id, departmentId) : undefined}
+          onReconciled={(observed) => {
+            const photo = observed ?? "";
+            setPatients(old => old.map(patient => patient.id === photoPatient.id ? { ...patient, photo } : patient));
+            setSelected(old => old?.id === photoPatient.id ? { ...old, photo } : old);
+            setPhotoPatient(old => old?.id === photoPatient.id ? { ...old, photo } : old);
+          }}
+          onSaved={(photo) => {
+            setPatients(old => old.map(patient => patient.id === photoPatient.id ? { ...patient, photo } : patient));
+            setSelected(old => old?.id === photoPatient.id ? { ...old, photo } : old);
+            setPhotoPatient(null);
+            setWriteNotice("Фотография сохранена");
+          }}
         />
       )}
       {prescriptionEdit && source.prescriptions && writeEnabled && (
@@ -1679,7 +1546,9 @@ function Department({
       )}
       {editing && source.results && writeEnabled && (
         <ResultEditor
+          demo={source.demo}
           initial={editing.target}
+          defaultPaintColor={editing.defaultPaintColor}
           chain={editing.chain}
           writer={source.results}
           onClose={() => setEditing(null)}
@@ -1701,7 +1570,7 @@ function Department({
           }}
         />
       )}
-      {discharging && source.discharge && (
+      {discharging && source.discharge && writeEnabled && (
         <DischargeDialog
           patient={discharging}
           department={[
@@ -1729,13 +1598,14 @@ function Department({
           }}
         />
       )}
-      {moving && source.transfer && branch && (
+      {writeEnabled && moving && movingOrigin && movingBranch &&
+        sameLocation(movingOrigin, { branchId: branch?.id ?? "", departmentId }) && (
         <TransferDialog
           patient={moving}
-          current={{ branchId: branch.id, departmentId }}
+          current={movingOrigin}
           currentLabel={[
-            branch.name,
-            branch.departments.find((d) => d.id === departmentId)?.name,
+            movingBranch.name,
+            movingBranch.departments.find((d) => d.id === movingOrigin.departmentId)?.name,
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -1746,18 +1616,11 @@ function Department({
           }}
           onExpire={(message) => expire.current(message)}
           onSaved={(receipt) => {
-            setPatients(receipt.patients);
-            setPatientsTime(Date.now());
-            store.prune(new Set(receipt.patients.map((p) => p.cardId)));
-            setSelected(null);
-            setSelection(null);
-            setMoving(null);
-            dischargingRef.current = false;
-            setWriteNotice("Пациент переведён");
+            onTransferred(receipt);
           }}
         />
       )}
-      {patientEntity && source.entities && branch && (
+      {patientEntity && source.entities && branch && writeEnabled && (
         <PatientEntityDialog
           service={source.entities}
           patient={patientEntity.patient}
@@ -1791,6 +1654,7 @@ function Department({
       )}
       {selection && (
         <Details
+          demo={source.demo}
           selection={selection}
           diagnostic={detailDiagnostics}
           zone={zone}
@@ -1799,7 +1663,7 @@ function Department({
             writeEnabled &&
             source.prescriptions &&
             selection.patient &&
-            ["MEDICATION", "NURSING"].includes(selection.index.chain.type)
+            CATEGORIES.includes(selection.index.chain.type as import("./model").Category)
               ? (action) => {
                   dischargingRef.current = true;
                   setPrescriptionEdit({
@@ -1826,6 +1690,10 @@ function Department({
                       chain: selection.index.chain,
                     },
                     chain: selection.index.chain,
+                    defaultPaintColor: (selection.gridCell || selection.scheduled === true) &&
+                      !existing && hasScheduledTaskOn(revision, at, zone)
+                      ? revision.color
+                      : undefined,
                   });
                   setSelection(null);
                   setWriteNotice("");

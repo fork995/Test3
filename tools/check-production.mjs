@@ -1,5 +1,6 @@
 import { readFileSync, existsSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { resolve, dirname, relative, isAbsolute, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 export function checkProduction(directory) {
   const html = readFileSync(resolve(directory, "index.html"), "utf8");
   const refs = [
@@ -12,7 +13,8 @@ export function checkProduction(directory) {
     if (/^(?:https?:|\/\/|\/)/.test(ref))
       throw new Error("Nonrelative production asset");
     const path = resolve(base, ref);
-    if (!path.startsWith(resolve(directory) + "/") || !existsSync(path))
+    const fromRoot = relative(directory, path);
+    if (fromRoot === ".." || fromRoot.startsWith(".." + sep) || isAbsolute(fromRoot) || !existsSync(path))
       throw new Error(`Missing production asset: ${ref}`);
     if (checked.has(path)) return;
     checked.add(path);
@@ -33,7 +35,7 @@ export function checkProduction(directory) {
 }
 if (
   process.argv[1] &&
-  resolve(process.argv[1]) === new URL(import.meta.url).pathname
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   const n = checkProduction(process.argv[2] ?? "app/dist");
   console.log(`Production asset check: ${n} files verified`);

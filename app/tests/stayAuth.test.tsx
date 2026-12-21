@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { stubWriteFetch } from "./writeAccessFixture";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -102,7 +103,7 @@ it("validates a Stay token through the existing API and opens patients", async (
     expect(url).not.toContain(token);
     return response();
   });
-  vi.stubGlobal("fetch", fetcher);
+  stubWriteFetch(fetcher);
   await render();
   await send(transfer(token));
   expect(fetcher).toHaveBeenCalledOnce();
@@ -118,9 +119,7 @@ it("coexists with importAuth and does not read the clipboard", async () => {
   const token = jwt(Math.floor(Date.now() / 1000) + 3600);
   const readText = vi.fn();
   vi.stubGlobal("navigator", { clipboard: { readText } });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => response()),
+  stubWriteFetch(vi.fn(async () => response()),
   );
   await render("?importAuth=1&keep=1");
   await send(transfer(token));
@@ -133,9 +132,7 @@ it.each([401, 403])(
   "keeps manual login after Stay receives HTTP %s",
   async (status) => {
     const token = jwt(Math.floor(Date.now() / 1000) + 3600);
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => response(status)),
+    stubWriteFetch(vi.fn(async () => response(status)),
     );
     await render();
     await send(transfer(token));
@@ -151,7 +148,7 @@ it("ignores expired and duplicate transfers without repeated login attempts", as
   vi.spyOn(Date, "now").mockReturnValue(now);
   const token = jwt(Math.floor(now / 1000) + 3600);
   const fetcher = vi.fn(async () => response());
-  vi.stubGlobal("fetch", fetcher);
+  stubWriteFetch(fetcher);
   await render();
   await send(transfer(token, now - 181_000, now + 60_000));
   expect(fetcher).not.toHaveBeenCalled();
@@ -163,9 +160,7 @@ it("ignores expired and duplicate transfers without repeated login attempts", as
 
 it("leaves manual login usable after a network failure", async () => {
   const token = jwt(Math.floor(Date.now() / 1000) + 3600);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => {
+  stubWriteFetch(vi.fn(async () => {
       throw new TypeError("private network details");
     }),
   );
@@ -176,20 +171,16 @@ it("leaves manual login usable after a network failure", async () => {
   expect(container.textContent).not.toContain("private network details");
 });
 
-it("uses the earlier GM expiry and gives Stay-specific renewal guidance", async () => {
+it("does not treat the transfer deadline as session expiry", async () => {
   vi.useFakeTimers();
   const now = Date.parse("2026-10-27T12:00:00Z");
   vi.setSystemTime(now);
   const token = jwt(Math.floor((now + 3_600_000) / 1000));
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => response()),
+  stubWriteFetch(vi.fn(async () => response()),
   );
   await render();
   await send(transfer(token, now, now + 1000));
   expect(container.querySelector(".bottom-nav")).not.toBeNull();
   await act(async () => vi.advanceTimersByTimeAsync(1000));
-  expect(container.querySelector("#jwt")).not.toBeNull();
-  expect(container.textContent).toContain("снова откройте Test2");
-  expect(container.textContent).not.toContain("запустите команду");
+  expect(container.querySelector(".bottom-nav")).not.toBeNull();
 });
