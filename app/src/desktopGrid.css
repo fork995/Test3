@@ -1,0 +1,70 @@
+/* Only the table scrolls. A native dialog in the app inherits its tokens and
+   enters the top layer without being clipped by the patient card. */
+@media (min-width: 1024px) {
+  .desktop-grid-dialog {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 8px;
+    border: 0;
+    overflow: hidden;
+    background: var(--warm-bg);
+    color: var(--warm-text);
+  }
+  .desktop-grid-dialog[open] { display: flex; flex-direction: column; }
+  .desktop-grid-dialog::backdrop { background: var(--warm-bg); }
+  .desktop-grid-dialog > * { flex: none; }
+  .desktop-grid-dialog .desktop-grid-header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 8px 4px;
+    border-bottom: 1px solid var(--warm-border);
+  }
+  .desktop-grid-dialog .desktop-grid-back { min-height: 44px; margin: 0; white-space: nowrap; }
+  .desktop-grid-dialog .desktop-grid-identity { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .desktop-grid-dialog .desktop-grid-identity strong { display: block; font-size: 19px; line-height: 1.2; }
+  .desktop-grid-dialog .desktop-grid-identity span { font-size: 14px; color: var(--warm-muted); }
+  .desktop-grid-dialog .ward-shift { min-width: 0; }
+  .desktop-grid-dialog > .test3-read-only { position: static; }
+  .desktop-grid-dialog > .save-notice {
+    position: static;
+    align-self: flex-start;
+    max-width: 100%;
+    margin: 4px 8px 0;
+    transform: none;
+    white-space: normal;
+  }
+  .desktop-grid-dialog .desktop-grid-fill {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .desktop-grid-dialog .desktop-grid-fill .grid-toolbar {
+    position: static;
+    z-index: auto;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    flex: none;
+    min-height: 44px;
+    margin: 0;
+    padding-inline: 8px;
+  }
+  .desktop-grid-dialog .desktop-grid-fill .grid-filters { flex: 0 1 auto; gap: 16px; }
+  .desktop-grid-dialog .desktop-grid-fill .grid-scroll {
+    flex: 1 1 0;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    border-radius: 6px;
+  }
+  .desktop-grid-dialog .desktop-grid-fill .grid-scroll > [role="table"] { min-width: 100%; min-height: 100%; }
+}

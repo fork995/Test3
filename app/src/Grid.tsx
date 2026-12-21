@@ -36,6 +36,7 @@ export const GRID_ROW = 64,
   GRID_HEADER = 40;
 const ROW = GRID_ROW;
 const EXTRA_COLUMNS = 4;
+const NAME_WIDTH = 145, DESKTOP_NAME_WIDTH = 216;
 
 // Only the live patient grid has controls. The archive keeps its read-only layout.
 interface GridControls {
@@ -286,6 +287,7 @@ const GridRow = memo(function GridRow({
 export function Grid({
   indexes,
   controls,
+  desktopFill = false,
   readOnly = false,
   start,
   end,
@@ -299,6 +301,7 @@ export function Grid({
   onCreate?: (type: import("./model").Category) => void;
   category?: string;
   controls?: GridControls;
+  desktopFill?: boolean;
   readOnly?: boolean;
   start: number;
   end: number;
@@ -312,7 +315,7 @@ export function Grid({
     count: 12,
     column: 0,
     columns: 10,
-    nameWidth: 145,
+    nameWidth: desktopFill ? DESKTOP_NAME_WIDTH : NAME_WIDTH,
   });
   const container = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -364,7 +367,6 @@ export function Grid({
     const resize = () =>
       setViewport((v) => ({
         ...v,
-        nameWidth: 145,
         count: Math.ceil(el.clientHeight / ROW) || 12,
         columns: Math.max(
           3,
@@ -410,17 +412,17 @@ export function Grid({
   const fromColumn = Math.max(0, viewport.column - 2),
     toColumn = Math.min(ticks.length, viewport.column + viewport.columns);
   return (
-    <div className={`grid-frame${controls ? " live-grid" : ""}${expanded ? " grid-frame-expanded" : ""}`}>
+    <div className={`grid-frame${controls ? " live-grid" : ""}${expanded ? " grid-frame-expanded" : ""}${desktopFill ? " desktop-grid-fill" : ""}`}>
       {expanded && readOnly && <ReadOnlyBanner />}
       <div className="grid-toolbar">
-        <span className="test3-grid-context">
+        {!desktopFill && <span className="test3-grid-context">
           {patient ? (
             <>
               <strong>{[patient.name, patient.cage].filter(Boolean).join(" · ")}</strong>
               {[patient.species, patient.weight && patient.weight.replace(/^(\d+)\.(\d+)$/, "$1,$2") + " кг"].filter(Boolean).join(" · ")}
             </>
           ) : formatDate(start, zone) + " · " + zone}
-        </span>
+        </span>}
         {controls && ticks.length > 0 && (
           <GridFilters
             ticks={ticks}
@@ -435,7 +437,7 @@ export function Grid({
             }}
           />
         )}
-        <button
+        {!desktopFill && <button
           type="button"
           className="grid-expand"
           aria-label={expanded ? "Свернуть сетку" : "Расширить сетку"}
@@ -450,7 +452,7 @@ export function Grid({
               <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>
             )}
           </svg>
-        </button>
+        </button>}
       </div>
     <div
       ref={container}
@@ -486,7 +488,10 @@ export function Grid({
         style={
           {
             width,
-            "--columns": `${viewport.nameWidth}px repeat(${ticks.length},${GRID_HOUR}px)`,
+            // The desktop viewport stretches short/standard intervals to fill
+            // the canvas. On overflow tracks keep their exact fixed minimum,
+            // so the existing scroll offsets and column window remain valid.
+            "--columns": `${viewport.nameWidth}px repeat(${ticks.length},${desktopFill ? `minmax(${GRID_HOUR}px, 1fr)` : `${GRID_HOUR}px`})`,
           } as CSSProperties
         }
       >

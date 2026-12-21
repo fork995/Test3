@@ -22,7 +22,11 @@
     border-right: 1px solid var(--warm-border);
     background: #28211f;
   }
-  .desktop-sidebar.is-collapsed { width: 76px; padding-inline: 12px; }
+  .desktop-sidebar.is-collapsed {
+    width: 76px;
+    padding-inline: 6px;
+    overflow-x: hidden;
+  }
   .desktop-brand { display: flex; align-items: center; gap: 10px; min-height: 42px; }
   .desktop-brand-mark {
     display: grid;
@@ -61,7 +65,13 @@
   .desktop-nav button:hover { background: var(--warm-secondary); color: var(--warm-text); }
   .desktop-nav button.active { border-color: #9c6244; background: #4a332d; color: var(--warm-text); }
   .desktop-nav button.active > span:first-child { color: var(--warm-accent); }
-  .desktop-sidebar.is-collapsed .desktop-nav button { justify-content: center; padding-inline: 0; }
+  .desktop-sidebar.is-collapsed :is(.desktop-nav button, .desktop-collapse) {
+    justify-self: center;
+    justify-content: center;
+    inline-size: min(48px, 100%);
+    padding-inline: 0;
+  }
+  .desktop-sidebar.is-collapsed .desktop-collapse { font-size: 19px; }
   .desktop-sidebar.is-collapsed .desktop-nav button > span:last-child { display: none; }
   .desktop-sidebar-bottom { display: grid; gap: 12px; margin-top: auto; }
   .desktop-session-card { display: flex; align-items: center; gap: 9px; padding: 11px; border: 1px solid var(--warm-border); border-radius: 10px; background: var(--warm-secondary); }

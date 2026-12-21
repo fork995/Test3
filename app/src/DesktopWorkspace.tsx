@@ -96,10 +96,12 @@ function DesktopSidebar({
     <aside className={`desktop-sidebar${collapsed ? " is-collapsed" : ""}`}>
       <div className="desktop-brand">
         <span className="desktop-brand-mark" aria-hidden="true">CV</span>
-        <span className="desktop-brand-copy">
-          <strong>CleverVet</strong>
-          <small>Test3 · стационар</small>
-        </span>
+        {!collapsed && (
+          <span className="desktop-brand-copy">
+            <strong>CleverVet</strong>
+            <small>Test3 · стационар</small>
+          </span>
+        )}
       </div>
       <nav className="desktop-nav" aria-label="Основная навигация">
         {navigation.map((item) => (
@@ -140,10 +142,11 @@ function DesktopSidebar({
           type="button"
           className="desktop-collapse"
           onClick={() => setCollapsed((value) => !value)}
+          aria-expanded={!collapsed}
           aria-label={collapsed ? "Развернуть меню" : "Свернуть меню"}
           title={collapsed ? "Развернуть меню" : "Свернуть меню"}
         >
-          {collapsed ? "→" : "←"}
+          <span aria-hidden="true">{collapsed ? "→" : "←"}</span>
           {!collapsed && <span>Свернуть меню</span>}
         </button>
         {!collapsed && (

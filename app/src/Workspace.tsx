@@ -71,6 +71,7 @@ import {
 } from "./scheduleEngine";
 import { WardMenu, WardShift, WardNavigation, WardIcon, type Tab } from "./WardControls";
 import { DesktopWorkspace } from "./DesktopWorkspace";
+import { DesktopGridDialog } from "./DesktopGridDialog";
 import type { DesktopAppearance } from "./desktopAppearance";
 const FILTERS = [
   ["ALL", "Все назначения"],
@@ -314,6 +315,8 @@ function Department({
     [selected, setSelected] = useState<Patient | null>(arrival),
     [patientActionsOpen, setPatientActionsOpen] = useState(false),
     [mode, setMode] = useState<"feed" | "grid">("feed");
+  const [desktopGridOpen, setDesktopGridOpen] = useState(false);
+  useEffect(() => { if (!desktopViewport) setDesktopGridOpen(false); }, [desktopViewport]);
   useLayoutEffect(() => {
     if (desktopViewport) onDesktopTab(tab);
   }, [tab, desktopViewport, onDesktopTab]);
@@ -463,11 +466,13 @@ function Department({
     setPatientActionsOpen(openActions);
     setPatientTime(tab === "general" && !history ? departmentTime : "current");
     setMode("feed");
+    setDesktopGridOpen(false);
     setHistory(false);
     setTab("patients");
     setSelection(null);
   };
   const changeTab = (next: Tab) => {
+    setDesktopGridOpen(false);
     setSelection(null);
     if (next === "general" || next === "patients") {
       setSelected(null);
@@ -784,24 +789,53 @@ function Department({
       {source.entities && <section className="desktop-overview-section"><h3>Вещи пациента</h3><BelongingsPanel key={`desktop-${selected.id}`} patientId={selected.id} service={source.entities} enabled={writeEnabled} zone={zone} onExpire={() => expire.current()} /></section>}
     </div>
   ) : null;
+  const desktopGridVisible = desktopViewport && tab === "patients" && !!selected && desktopGridOpen;
+  const closeDesktopGrid = () => setDesktopGridOpen(false);
   const desktopAppointments = selected ? (
     <div className="desktop-appointments">
       {periodBar}
       <div className="view-switch" aria-label="Вид назначений">
-        <button className={mode === "feed" ? "active" : ""} aria-pressed={mode === "feed"} onClick={() => setMode("feed")}>Лента</button>
-        <button className={mode === "grid" ? "active" : ""} aria-pressed={mode === "grid"} onClick={() => setMode("grid")}>Сетка</button>
+        <button type="button" className={!desktopGridVisible ? "active" : ""} aria-pressed={!desktopGridVisible} onClick={closeDesktopGrid}>Лента</button>
+        <button type="button" className={desktopGridVisible ? "active" : ""} aria-pressed={desktopGridVisible} aria-haspopup="dialog" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setDesktopGridOpen(true); }}>Сетка</button>
       </div>
       {categoryMenu()}
-      {mode === "feed" && viewFilter}
+      {viewFilter}
       <DataState data={selectedData} onRetry={() => void store.request(selected.cardId, true)} />
       {selectedData && (selectedData.hasData || selectedData.phase === "ready") && (
-        mode === "feed" ? (
-          <WorkBoard individual view={patientTime} setView={setPatientTime} renderFilters={categoryMenu} patients={individualPatients} snapshot={snapshot} period={period} zone={zone} now={now} category={category} demo={source.demo} history={history} expanded={expanded} setExpanded={setExpanded} onSelect={select} onOpenPatient={openPatient} onRetry={(card) => void store.request(card, true)} />
-        ) : period ? (
-          <Grid readOnly={!allowWrite} category={category} onCreate={source.prescriptions && writeEnabled && !editing ? (type) => { dischargingRef.current = true; setPrescriptionEdit({ patient: selected, action: "create", type }); setWriteNotice(""); } : undefined} controls={{ patient: selected, categories, onCategoryChange: setCategory }} key={`desktop-${period.key}:${category}`} indexes={selectedData.indexes.filter((item) => category === "ALL" || item.chain.type === category)} start={period.start} end={period.end} zone={zone} now={now} onSelect={selectGrid} />
-        ) : <p className="notice">Укажите интервал в настройках.</p>
+        <WorkBoard individual view={patientTime} setView={setPatientTime} renderFilters={categoryMenu} patients={individualPatients} snapshot={snapshot} period={period} zone={zone} now={now} category={category} demo={source.demo} history={history} expanded={expanded} setExpanded={setExpanded} onSelect={select} onOpenPatient={openPatient} onRetry={(card) => void store.request(card, true)} />
       )}
     </div>
+  ) : null;
+  const desktopGrid = desktopGridVisible && selected ? (
+    <DesktopGridDialog onClose={closeDesktopGrid}>
+      <header className="desktop-grid-header">
+        <button type="button" className="secondary desktop-grid-back" aria-label="Вернуться к назначениям" onClick={closeDesktopGrid}>‹ К назначениям</button>
+        <div className="test3-grid-context desktop-grid-identity">
+          <strong>{[selected.name, selected.cage].filter(Boolean).join(" · ")}</strong>
+          <span>{[selected.species, selected.weight && selected.weight.replace(/^(\d+)\.(\d+)$/, "$1,$2") + " кг"].filter(Boolean).join(" · ")}</span>
+        </div>
+        {periodBar}
+      </header>
+      {!allowWrite && <ReadOnlyBanner />}
+      <SaveNotice key={writeNotice} message={writeNotice} onExpire={clearWriteNotice} />
+      <DataState data={selectedData} onRetry={() => void store.request(selected.cardId, true)} />
+      {selectedData && (selectedData.hasData || selectedData.phase === "ready") && (period ? (
+        <Grid
+          desktopFill
+          readOnly={!allowWrite}
+          category={category}
+          onCreate={source.prescriptions && writeEnabled && !editing ? (type) => { dischargingRef.current = true; setPrescriptionEdit({ patient: selected, action: "create", type }); setWriteNotice(""); } : undefined}
+          controls={{ patient: selected, categories, onCategoryChange: setCategory }}
+          key={`desktop-${selected.cardId}:${period.key}`}
+          indexes={selectedData.indexes.filter((item) => category === "ALL" || item.chain.type === category)}
+          start={period.start}
+          end={period.end}
+          zone={zone}
+          now={now}
+          onSelect={selectGrid}
+        />
+      ) : <p className="notice">Укажите интервал в настройках.</p>)}
+    </DesktopGridDialog>
   ) : null;
   const desktopMeasurements = selected ? (
     <div className="desktop-appointments">
@@ -831,7 +865,7 @@ function Department({
     <>
       {!allowWrite && <ReadOnlyBanner />}
       {desktopViewport && <DesktopWorkspace connectionLabel={connectionLabel} tab={tab} branches={branches} branch={branch} departmentId={departmentId} selectors={selectors} onTab={changeTab} onLogout={onLogout} patients={patients} visible={visible} selected={selected} selectedData={selectedData} demo={source.demo} loading={patientsLoading} error={patientsError} showUnknown={unknown} unknownCount={unknownPatients.length} onShowUnknown={setUnknown} onSelect={openPatient} onRefresh={() => void refreshDepartment(true)} refreshing={refreshingAll} onAdd={source.entities && branch && departmentId ? () => { dischargingRef.current = true; setPatientEntity({}); } : undefined} canAdd={!!source.entities && !!branch && !!departmentId && writeEnabled && !patientsLoading && !refreshingAll} onClearSelection={() => { setSelected(null); setPatientActionsOpen(false); }} patientContent={{ overview: desktopOverview, prescriptions: desktopAppointments, measurements: desktopMeasurements, history: desktopHistory, photos: desktopPhotos }} />}
-      {desktopViewport && tab === "patients" && (
+      {desktopViewport && tab === "patients" && !desktopGridVisible && (
         <SaveNotice key={writeNotice} message={writeNotice} onExpire={clearWriteNotice} />
       )}
       {(!desktopViewport || tab !== "patients") && <main
@@ -1501,7 +1535,8 @@ function Department({
                     now={now}
                     onPatient={(p) => {
                       openPatient(p);
-                      setMode("grid");
+                      if (desktopViewport) setDesktopGridOpen(true);
+                      else setMode("grid");
                     }}
                   />
                 )}
@@ -1559,6 +1594,7 @@ function Department({
           setWriteNotice("");
         }}
       />}
+      {desktopGrid}
       {photoPatient && writeEnabled && (
         <PatientPhotoDialog
           patient={photoPatient}

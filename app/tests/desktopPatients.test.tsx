@@ -41,6 +41,33 @@ afterEach(async () => {
 });
 
 describe("desktop ward and selected patient", () => {
+  it("uses an icon-only collapsed sidebar and can reopen it after navigating", async () => {
+    await render();
+    const sidebar = el.querySelector(".desktop-sidebar")!;
+    const expand = sidebar.querySelector<HTMLButtonElement>(".desktop-collapse")!;
+    expand.focus();
+    expect(expand.getAttribute("aria-expanded")).toBe("true");
+    expect(sidebar.querySelector(".desktop-brand-copy")?.textContent).toContain("CleverVet");
+    await act(async () => expand.click());
+    expect(sidebar.classList.contains("is-collapsed")).toBe(true);
+    expect(sidebar.querySelector(".desktop-brand-copy")).toBeNull();
+    expect(sidebar.querySelector(".desktop-brand-mark")?.textContent).toBe("CV");
+    expect(sidebar.querySelector(".desktop-session-card")).toBeNull();
+    expect(expand.getAttribute("aria-label")).toBe("Развернуть меню");
+    expect(expand.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(expand);
+    const archive = sidebar.querySelector<HTMLButtonElement>('button[aria-label="Архив"]')!;
+    await act(async () => archive.click());
+    expect(props.onTab).toHaveBeenCalledWith("archive");
+    await render({ tab: "archive" });
+    expect(archive.getAttribute("aria-current")).toBe("page");
+    expect(sidebar.classList.contains("is-collapsed")).toBe(true);
+    await act(async () => expand.click());
+    expect(sidebar.classList.contains("is-collapsed")).toBe(false);
+    expect(sidebar.querySelector(".desktop-brand-copy")?.textContent).toContain("CleverVet");
+    expect(expand.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("uses the selected department once in the list and avoids internal IDs and hospital enums in its rows", async () => {
     await render();
     expect(el.querySelector("h1")?.textContent).toBe("Хирургическое отделение");
