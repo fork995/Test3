@@ -31,6 +31,7 @@ import { PatientPhotoDialog } from "./PatientPhotoDialog";
 import { SaveNotice } from "./SaveNotice";
 import { type ResultTarget } from "./resultWriter";
 import { ErrorBox, Loader } from "./ui";
+import { DesktopWorkspace } from "./DesktopWorkspace";
 import {
   readPreferences,
   saveEditingPreference,
@@ -182,6 +183,26 @@ function MaleIcon() {
 function FemaleIcon() {
   return <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="8" cy="5.5" r="3.5"/><path d="M8 9v5.5M5.5 12h5"/></svg>;
 }
+function genderLabel(value: string) {
+  return value === "MALE" ? "Самец" : value === "FEMALE" ? "Самка" : value;
+}
+function useDesktopViewport() {
+  const [desktop, setDesktop] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(min-width: 768px)").matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(min-width: 768px)");
+    const update = () => setDesktop(query.matches);
+    update();
+    query.addEventListener?.("change", update);
+    return () => query.removeEventListener?.("change", update);
+  }, []);
+  return desktop;
+}
 
 function Department({
   source,
@@ -206,6 +227,7 @@ function Department({
   onExpire: (message?: string) => void;
   onLogout: () => void;
 }) {
+  const desktopViewport = useDesktopViewport();
   const [detailDiagnostics, setDetailDiagnostics] = useState(false);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [writeEnabled, setWriteEnabled] = useState(
@@ -649,10 +671,236 @@ function Department({
       </button>
     </div>
   );
+  const patientActions = selected && source.discharge && cardState(selected) === "active" ? (
+    <details
+      className="patient-actions"
+      open={patientActionsOpen}
+      onToggle={(event) => setPatientActionsOpen(event.currentTarget.open)}
+    >
+      <summary>Действия с пациентом</summary>
+      <p className="micro">
+        Завершение лечения выполняется отдельно от отметок назначений.
+      </p>
+      <button
+        className="secondary danger-text"
+        disabled={!writeEnabled || patientsLoading || refreshingAll || !!editing}
+        onClick={() => {
+          dischargingRef.current = true;
+          setDischarging(selected);
+          setWriteNotice("");
+        }}
+      >
+        Завершить лечение
+      </button>
+      {source.transfer && (
+        <button
+          className="secondary"
+          disabled={!writeEnabled || patientsLoading || refreshingAll || !!editing}
+          onClick={() => {
+            dischargingRef.current = true;
+            setMoving(selected);
+            setWriteNotice("");
+          }}
+        >
+          Перевести в другое отделение
+        </button>
+      )}
+      {source.entities && (
+        <button
+          className="quiet small danger-text"
+          disabled={!writeEnabled || patientsLoading || refreshingAll || !!editing}
+          onClick={() => {
+            dischargingRef.current = true;
+            setPatientEntity({ patient: selected });
+          }}
+        >
+          Удалить пациента
+        </button>
+      )}
+      {!writeEnabled && (
+        <p className="micro">Редактирование отключено в настройках.</p>
+      )}
+    </details>
+  ) : null;
+  const desktopOverview = selected ? (
+    <div className="desktop-overview">
+      <section className="desktop-info-grid" aria-label="Основные сведения">
+        <div><span>Вид</span><strong>{selected.species || "Не указан"}</strong></div>
+        <div><span>Пол</span><strong>{genderLabel(selected.gender) || "Не указан"}</strong></div>
+        <div><span>Возраст</span><strong>Нет в данных API</strong></div>
+        <div><span>Номер карты</span><strong>{selected.cardId || "Не указан"}</strong></div>
+      </section>
+      <section className="desktop-overview-section">
+        <h3>Диагноз</h3>
+        <p>{selected.diagnoses || "Диагноз не указан"}</p>
+      </section>
+      <section className="desktop-overview-section">
+        <h3>Владелец</h3>
+        <p>{selected.ownerName || "Данные не указаны"}</p>
+      </section>
+      {patientActions}
+      {source.entities && (
+        <section className="desktop-overview-section">
+          <h3>Вещи пациента</h3>
+          <BelongingsPanel
+            key={`desktop-${selected.id}`}
+            patientId={selected.id}
+            service={source.entities}
+            enabled={writeEnabled}
+            zone={zone}
+            onExpire={() => expire.current()}
+          />
+        </section>
+      )}
+    </div>
+  ) : null;
+  const desktopAppointments = selected ? (
+    <div className="desktop-appointments">
+      {periodBar}
+      <div className="view-switch" aria-label="Вид назначений">
+        <button className={mode === "feed" ? "active" : ""} aria-pressed={mode === "feed"} onClick={() => setMode("feed")}>Лента</button>
+        <button className={mode === "grid" ? "active" : ""} aria-pressed={mode === "grid"} onClick={() => setMode("grid")}>Сетка</button>
+      </div>
+      {filters}
+      {mode === "feed" && viewFilter}
+      {source.prescriptions && (
+        <button
+          className="secondary small"
+          disabled={!writeEnabled || !selectedData?.hasData || !!editing}
+          onClick={() => {
+            dischargingRef.current = true;
+            setPrescriptionEdit({ patient: selected, action: "create" });
+            setWriteNotice("");
+          }}
+        >
+          + Назначение
+        </button>
+      )}
+      <DataState data={selectedData} onRetry={() => void store.request(selected.cardId, true)} />
+      {selectedData && (selectedData.hasData || selectedData.phase === "ready") && (
+        <>
+          <p className="data-received">
+            Получено {selectedData.receivedAt ? formatStamp(selectedData.receivedAt, zone) : "в локальном демо"}
+          </p>
+          {mode === "feed" ? (
+            <WorkBoard
+              individual
+              patients={[selected]}
+              snapshot={snapshot}
+              period={period}
+              zone={zone}
+              now={now}
+              category={category}
+              demo={source.demo}
+              history={history}
+              expanded={expanded}
+              setExpanded={setExpanded}
+              onSelect={select}
+              onOpenPatient={openPatient}
+              onRetry={(card) => void store.request(card, true)}
+            />
+          ) : period ? (
+            <>
+              <span className="grid-legend">✓ выполнено · × не выполнено · — нет результата · ? статус неизвестен · число — несколько результатов</span>
+              <Grid
+                category={category}
+                onCreate={source.prescriptions && writeEnabled && !editing ? (type) => {
+                  dischargingRef.current = true;
+                  setPrescriptionEdit({ patient: selected, action: "create", type });
+                  setWriteNotice("");
+                } : undefined}
+                patientName={selected.name}
+                key={`desktop-${period.key}:${category}`}
+                indexes={selectedData.indexes.filter((item) => category === "ALL" || item.chain.type === category)}
+                start={period.start}
+                end={period.end}
+                zone={zone}
+                now={now}
+                onSelect={select}
+              />
+            </>
+          ) : <p className="notice">Укажите интервал в настройках.</p>}
+        </>
+      )}
+    </div>
+  ) : null;
+  const desktopHistory = selected ? (
+    <div className="desktop-history">
+      <p className="micro">История отметок за выбранный интервал.</p>
+      <WorkBoard
+        individual
+        patients={[selected]}
+        snapshot={snapshot}
+        period={period}
+        zone={zone}
+        now={now}
+        category={category}
+        demo={source.demo}
+        history
+        expanded={expanded}
+        setExpanded={setExpanded}
+        onSelect={select}
+        onOpenPatient={openPatient}
+        onRetry={(card) => void store.request(card, true)}
+      />
+    </div>
+  ) : null;
+  const desktopPhotos = selected ? (
+    <div className="desktop-photos">
+      <div className="desktop-photo-frame">
+        <PatientPhoto patient={selected} demo={source.demo} large animalFallback />
+      </div>
+      <h3>{selected.photo ? "Фотография пациента" : "Фотография не загружена"}</h3>
+      <p className="micro">Используется существующий механизм работы с фотографией пациента.</p>
+      {writeEnabled && (
+        <button type="button" className="secondary" onClick={() => setPhotoPatient(selected)}>
+          {selected.photo ? "Заменить фотографию" : "Добавить фотографию"}
+        </button>
+      )}
+      {!writeEnabled && <p className="micro">Изменение фотографий отключено в настройках.</p>}
+    </div>
+  ) : null;
   return (
     <>
+      {desktopViewport && <DesktopWorkspace
+        tab={tab}
+        branches={branches}
+        branch={branch}
+        departmentId={departmentId}
+        selectors={selectors}
+        onTab={changeTab}
+        onLogout={onLogout}
+        patients={patients}
+        visible={visible}
+        selected={selected}
+        selectedData={selectedData}
+        demo={source.demo}
+        loading={patientsLoading}
+        error={patientsError}
+        showUnknown={unknown}
+        unknownCount={unknownPatients.length}
+        onShowUnknown={setUnknown}
+        onSelect={(patient) => openPatient(patient)}
+        onRefresh={() => setPatientsRefresh((n) => n + 1)}
+        refreshing={refreshingAll}
+        onAdd={source.entities && branch && departmentId ? () => {
+          dischargingRef.current = true;
+          setPatientEntity({});
+        } : undefined}
+        canAdd={!!source.entities && !!branch && !!departmentId && writeEnabled && !patientsLoading && !refreshingAll}
+        onClearSelection={() => {
+          setSelected(null);
+          setPatientActionsOpen(false);
+        }}
+        patientContent={{
+          overview: desktopOverview,
+          prescriptions: desktopAppointments,
+          history: desktopHistory,
+          photos: desktopPhotos,
+        }}
+      />}
       <main
-        className={`workspace mobile-workspace ${selected && tab === "patients" ? "individual-workspace test3-patient" : ""}`}
+        className={`workspace mobile-workspace ${selected && tab === "patients" ? "individual-workspace test3-patient" : ""} ${tab !== "patients" ? "desktop-secondary" : ""}`}
       >
         {selectionNotice && tab !== "archive" && (
           <section className="panel" aria-label="Выбор отделения">
