@@ -12,6 +12,8 @@ import type { PatientLocation } from "./patientApi.js";
 import { isClientSessionId, isPhotoToken, PhotoSessions, photoReauthMargin, sessionLifetime, sessionStatus } from "./photoSessions.js";
 
 const origin = "https://fork995.github.io";
+const appOrigin = "https://app.vetbackend.space";
+export const allowAppOriginFromConfig = (value: string | undefined) => value === "true";
 const photoPath = "/api/test/photo";
 const sessionPath = "/api/auth/session";
 const maxBytes = 8 * 1024 * 1024;
@@ -147,6 +149,7 @@ function storageFailureCodes(error: unknown, depth = 0): string[] {
 type Outcome = { status: number; body: object };
 interface Options {
   policy: readonly PhotoAccessRule[];
+  allowAppOrigin?: boolean;
   legacyGrants?: readonly LegacyGrant[];
   sessions?: PhotoSessions;
   verify?: typeof verifyPhotoIdentity;
@@ -155,7 +158,7 @@ interface Options {
   fixedPorts?: typeof createUploadPorts;
 }
 
-export function createPublicServer({ policy, legacyGrants = [], sessions, verify = verifyPhotoIdentity,
+export function createPublicServer({ policy, allowAppOrigin = false, legacyGrants = [], sessions, verify = verifyPhotoIdentity,
   verifyAccess = verifyPhotoAccess, ports = createScopedUploadPorts, fixedPorts = createUploadPorts }: Options) {
   if (policy.length && legacyGrants.length) throw Error("Ambiguous photo access configuration");
   const scopesBySubject = new Map<string, PatientLocation[]>();
@@ -201,11 +204,12 @@ export function createPublicServer({ policy, legacyGrants = [], sessions, verify
     const methods = authRoute ? ["POST", "GET", "DELETE"] : ["POST"];
     response.setHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
     const incomingOrigin = request.headers.origin;
-    if (incomingOrigin !== undefined && incomingOrigin !== origin) return reply(response, 403, { error: "ORIGIN_DENIED" });
-    if (incomingOrigin === origin) response.setHeader("Access-Control-Allow-Origin", origin);
+    const originAllowed = incomingOrigin === origin || (allowAppOrigin && incomingOrigin === appOrigin);
+    if (incomingOrigin !== undefined && !originAllowed) return reply(response, 403, { error: "ORIGIN_DENIED" });
+    if (originAllowed) response.setHeader("Access-Control-Allow-Origin", incomingOrigin!);
     if (request.method === "OPTIONS") {
       const requested = String(request.headers["access-control-request-headers"] ?? "").toLowerCase().split(",");
-      if (incomingOrigin !== origin || !methods.includes(request.headers["access-control-request-method"] ?? "") ||
+      if (!originAllowed || !methods.includes(request.headers["access-control-request-method"] ?? "") ||
         requested.some(header => authRoute
           ? !["authorization", "x-clevervet-id-token", "x-clevervet-session-id"].includes(header.trim()) : !corsHeaders.has(header.trim())))
         return reply(response, 403, { error: "PREFLIGHT_DENIED" });
@@ -363,7 +367,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   sharp.cache(false);
   sharp.concurrency(1);
-  const server = createPublicServer({ policy, legacyGrants, sessions });
+  const server = createPublicServer({ policy, legacyGrants, sessions,
+    allowAppOrigin: allowAppOriginFromConfig(process.env.PHOTO_ALLOW_APP_ORIGIN) });
   server.listen(port, "127.0.0.1");
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => server.close());
 }

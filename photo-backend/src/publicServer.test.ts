@@ -12,7 +12,7 @@ import sharp from "sharp";
 import { createScopedUploadPorts, UploadError, type UploadPorts } from "./adminPhoto.js";
 import { audience, issuer, originalClientId } from "./oidcSession.js";
 import { PhotoSessions, sessionLifetime } from "./photoSessions.js";
-import { createPublicServer, parseLegacyGrants, parsePhotoPolicy, verifyPhotoAccess, verifyPhotoIdentity } from "./publicServer.js";
+import { allowAppOriginFromConfig, createPublicServer, parseLegacyGrants, parsePhotoPolicy, verifyPhotoAccess, verifyPhotoIdentity } from "./publicServer.js";
 
 const location = { branchId: randomUUID(), departmentId: randomUUID() };
 const rule = { subject: "synthetic|vet", ...location };
@@ -41,7 +41,7 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
   policy = [rule], upstreamPatientId = patientId, patientLocation = location, locationBeforePut = undefined as typeof location | undefined,
   patientIdBeforePut = undefined as string | undefined, listStatus = 200, invalidList = false,
   sessions = undefined as PhotoSessions | undefined, legacy = false, authorizations = [headers.authorization],
-  storageError = undefined as Error | undefined } = {}) {
+  storageError = undefined as Error | undefined, allowAppOrigin = false } = {}) {
   const calls: string[] = [];
   const upstreamAuthorizations: (string | null)[] = [];
   const locationsQueried: string[] = [];
@@ -105,7 +105,7 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
       return { status: 200, ms: 1, size };
     },
   };
-  const server = createPublicServer({ policy: enabled && !legacy ? policy : [], sessions,
+  const server = createPublicServer({ policy: enabled && !legacy ? policy : [], sessions, allowAppOrigin,
     ...(legacy ? { legacyGrants: parseLegacyGrants(JSON.stringify([{ ...rule, patientId }])) } : {}),
     ports: locations => ({ ...createScopedUploadPorts(locations, cleverVet), ...storage }),
     fixedPorts: () => ({ ...createScopedUploadPorts([location], cleverVet), ...storage }),
@@ -562,4 +562,44 @@ test("redacts token and session identifiers from session responses and storage f
     assert.equal(body.includes(secret), false);
     assert.equal(JSON.stringify(records).includes(secret), false);
   }
+});
+
+
+test("new app origin requires exact opt-in and allows only the two fixed origins", async t => {
+  for (const value of [undefined, "", "false", "TRUE", "1", "true ", "*"]) {
+    assert.equal(allowAppOriginFromConfig(value), false);
+  }
+  assert.equal(allowAppOriginFromConfig("true"), true);
+  const { file, key } = sessionFile(t);
+  const defaultServer = await setup(t, { sessions: new PhotoSessions(file, key) });
+  const enabledServer = await setup(t, { sessions: new PhotoSessions(file, key), allowAppOrigin: true });
+  const app = "https://app.vetbackend.space";
+  const preflight = (base: string, path: string, requestOrigin: string) => fetch(base + path, {
+    method: "OPTIONS", headers: { origin: requestOrigin, "access-control-request-method": "POST",
+      "access-control-request-headers": "authorization,x-clevervet-session-id" },
+  });
+  for (const path of ["/api/auth/session", "/api/test/photo"]) {
+    const blocked = await preflight(defaultServer.base, path, app);
+    assert.equal(blocked.status, 403);
+    assert.equal(blocked.headers.get("access-control-allow-origin"), null);
+    for (const allowed of [origin, app]) {
+      const response = await preflight(enabledServer.base, path, allowed);
+      assert.equal(response.status, 204);
+      assert.equal(response.headers.get("access-control-allow-origin"), allowed);
+      assert.equal(response.headers.get("access-control-allow-credentials"), null);
+      assert.ok(response.headers.get("vary")?.includes("Origin"));
+      assert.ok(response.headers.get("access-control-allow-headers")?.toLowerCase().includes("x-clevervet-session-id"));
+    }
+    for (const denied of ["https://evil.invalid", "https://app.vetbackend.space.evil.invalid", "http://app.vetbackend.space", "null"]) {
+      const response = await preflight(enabledServer.base, path, denied);
+      assert.equal(response.status, 403);
+      assert.equal(response.headers.get("access-control-allow-origin"), null);
+    }
+  }
+  const unauthenticated = await fetch(enabledServer.base + "/api/auth/session", { headers: { origin: app } });
+  assert.equal(unauthenticated.status, 401);
+  assert.equal(unauthenticated.headers.get("access-control-allow-origin"), app);
+  const denial = await fetch(defaultServer.base + "/api/auth/session", { headers: { origin: app } });
+  assert.equal(denial.status, 403);
+  assert.equal(denial.headers.get("access-control-allow-origin"), null);
 });
