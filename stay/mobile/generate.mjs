@@ -8,6 +8,7 @@ if (!metadata) throw Error('Userscript metadata missing');
 const bundle = await rollup({ input: fileURLToPath(source), onwarn(warning, warn) { if (warning.code === 'UNRESOLVED_IMPORT') throw Error(warning.message); warn(warning); } });
 try {
   const { output } = await bundle.generate({ format: 'iife', banner: metadata[0] });
-  const generated = output[0].code;
+  // Keep the release hash stable across Windows and Unix checkouts.
+  const generated = output[0].code.replace(/\r\n/g, '\n');
   for (const name of ['DeepStay.txt', 'DeepStay.user.js']) await writeFile(new URL(name, import.meta.url), generated, 'utf8');
 } finally { await bundle.close(); }
