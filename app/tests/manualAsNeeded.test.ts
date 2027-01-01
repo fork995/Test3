@@ -6,7 +6,7 @@ import {
   API_SCHEDULE_POLICY,
   summaryForHour,
 } from "../src/scheduleEngine";
-import { buildFeed, revisionDiagnostics } from "../src/feed";
+import { buildFeed, revisionDiagnostics } from "../src/feedModel";
 import { rawPatients, T } from "./fixtures";
 import type { Period } from "../src/period";
 const period: Period = {

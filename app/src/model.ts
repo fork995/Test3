@@ -35,6 +35,7 @@ export interface Branch {
   id: string;
   name: string;
   workShiftStart: string;
+  timeZone?: string;
   departments: Department[];
 }
 export interface Sheet {
@@ -170,6 +171,7 @@ export function normalizeBranches(raw: unknown[]): Branch[] {
       id: text(o.id),
       name: text(o.name) || "Филиал без названия",
       workShiftStart: text(o.workShiftStart),
+      ...(import.meta.env.LOCAL_BUILD && text(o.timeZone) ? { timeZone: text(o.timeZone) } : {}),
       departments: list(o.departments)
         .map(obj)
         .filter((d) => text(d.id))

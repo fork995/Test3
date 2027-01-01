@@ -1,0 +1,16 @@
+.stand-counters > span {
+  white-space: normal;
+  flex-wrap: wrap;
+}
+
+.desktop-patients-table .stand-counters {
+  margin-top: 8px;
+}
+
+.desktop-patients-table .stand-counters .patient-hour-now {
+  background: var(--warm-surface);
+}
+
+.desktop-patients-table .stand-counters .patient-hour-next {
+  background: var(--warm-secondary);
+}

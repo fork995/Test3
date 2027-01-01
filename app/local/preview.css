@@ -1,0 +1,48 @@
+/* Available on /demo/?motion=2 only. Layout and clinical values stay fixed. */
+.motion-preview {
+  display: flex;
+  align-items: center;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  font-size: 14px;
+  background: var(--warm-secondary);
+  color: var(--warm-text);
+}
+.motion-preview a { color: var(--warm-accent); padding-block: 6px; }
+@media (min-width: 1024px) {
+  .motion-preview { margin-left: var(--desktop-sidebar-width); padding-inline: 32px; }
+  .app:has(.desktop-sidebar.is-collapsed) .motion-preview { margin-left: 76px; }
+}
+.app:has(.desktop-shell-patients, .individual-workspace, .compact-settings, .archive-screen) .motion-preview {
+  display: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion=shift] .desktop-sidebar:not(.is-collapsed) :is(.desktop-brand-copy, .desktop-nav button > span:last-child) {
+    animation: preview-label 180ms cubic-bezier(.2,.8,.2,1);
+  }
+  html[data-motion=shift] .ward-menu[open] > .ward-dropdown {
+    animation: preview-open 160ms cubic-bezier(.2,.8,.2,1);
+  }
+  @supports selector(details::details-content) and (transition-behavior: allow-discrete) {
+    html[data-motion=shift] .ward-menu::details-content {
+      transition: content-visibility 110ms allow-discrete;
+    }
+    html[data-motion=shift] .ward-menu:not([open]) > .ward-dropdown {
+      pointer-events: none;
+      animation: preview-close 110ms ease-out both;
+    }
+  }
+}
+@keyframes preview-label {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes preview-open {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes preview-close {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(-4px); }
+}

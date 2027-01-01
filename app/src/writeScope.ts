@@ -6,7 +6,6 @@ import type { Location } from "./transferApi";
 
 const issuer = "https://dev-l4aq9wjx.eu.auth0.com/";
 const audience = "https://api.clevervet.tech";
-const keys = new URL(".well-known/jwks.json", issuer);
 // This test3-specific verifier is derived from the approved account. The OIDC subject stays private.
 const approvedOwnerTag = "94a22ac2a77cdf8c116941a6cd9087ca572cc0bb267075530639f612fa85974e";
 
@@ -41,6 +40,7 @@ export async function resolveWriteScope(token: string, reader: Source, fetchImpl
   const owner = import.meta.env.VITE_TEST3_OWNER_TAG ?? approvedOwnerTag;
   if (!owner || !/^[0-9a-f]{64}$/.test(owner) || signal.aborted) return null;
   try {
+    const keys = new URL(".well-known/jwks.json", issuer);
     const jwks = createRemoteJWKSet(keys, { [customFetch]: fetchImpl, timeoutDuration: 8000 });
     const { payload } = await jwtVerify(token, jwks, {
       issuer, audience, algorithms: ["RS256"], requiredClaims: ["sub", "exp"],

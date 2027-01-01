@@ -61,7 +61,7 @@ import {
   adjacentPeriod,
   patientPeriodWarnings,
 } from "./period";
-import { revisionDiagnostics } from "./feed";
+import { revisionDiagnostics } from "./feedModel";
 import {
   buildPatientSchedule,
   API_SCHEDULE_POLICY,
@@ -73,6 +73,10 @@ import { WardMenu, WardShift, WardNavigation, WardIcon, type Tab } from "./WardC
 import { DesktopWorkspace } from "./DesktopWorkspace";
 import { DesktopGridDialog } from "./DesktopGridDialog";
 import type { DesktopAppearance } from "./desktopAppearance";
+const localMobile = import.meta.env.LOCAL_BUILD === true;
+const intervalNotice = localMobile
+  ? "Не удалось определить интервал. Проверьте лист или время в меню смены."
+  : "Укажите интервал в настройках.";
 const FILTERS = [
   ["ALL", "Все назначения"],
   ["MEDICATION", "Препараты"],
@@ -101,12 +105,13 @@ export function Workspace({
   // Keep the open desktop section on a department change. The keyed Department
   // must still discard the old patients, requests, selections and write context.
   const desktopTab = useRef<Tab | undefined>(initialTab);
+  const localRefresh = useState(false);
   const rememberTab = useCallback((tab: Tab) => { desktopTab.current = tab; }, []);
   const [location, setLocation] = useState(() =>
     initialDepartment(
       branches,
-      readPreferences(source.demo).department,
-      source.demo,
+      readPreferences(source.demo || source.stand).department,
+      source.demo || source.stand,
     ),
   );
   const [preferenceWarning, setPreferenceWarning] = useState("");
@@ -123,7 +128,8 @@ export function Workspace({
     void access.scope(controller.signal).then(grant => {
       if (controller.signal.aborted) return;
       setAuthorization({ access, grant });
-      if (grant) timer = setTimeout(() => setAuthorization(undefined), Math.min(2147483647, Math.max(0, grant.expiresAt - Date.now())));
+      if (grant && Number.isFinite(grant.expiresAt))
+        timer = setTimeout(() => setAuthorization(undefined), Math.min(2147483647, Math.max(0, grant.expiresAt - Date.now())));
     });
     return () => {
       controller.abort();
@@ -185,7 +191,7 @@ export function Workspace({
             setPreferenceWarning(
               saveDepartmentPreference(
                 { branchId: branch.id, departmentId: id },
-                source.demo,
+                source.demo || source.stand,
               )
                 ? ""
                 : "Не удалось сохранить настройки в браузере. Выбор действует в текущем сеансе.",
@@ -214,7 +220,8 @@ export function Workspace({
       key={`${branchId}/${departmentId}`}
       source={source}
       branches={branches}
-      initialTab={arrival ? "patients" : desktopViewport ? desktopTab.current : initialTab}
+      initialTab={arrival ? "patients" : desktopViewport || localMobile ? desktopTab.current : initialTab}
+      refreshPreference={localMobile ? localRefresh : undefined}
       desktopAppearance={desktopAppearance}
       onDesktopTab={rememberTab}
       arrival={arrival}
@@ -244,6 +251,7 @@ function Department({
   departmentId,
   desktopAppearance,
   onDesktopTab,
+  refreshPreference,
   selectors,
   arrival,
   allowWrite,
@@ -260,6 +268,7 @@ function Department({
   departmentId: string;
   desktopAppearance?: DesktopAppearance;
   onDesktopTab: (tab: Tab) => void;
+  refreshPreference?: [boolean, (value: boolean) => void];
   selectors: React.ReactNode;
   arrival: Patient | null;
   allowWrite: boolean;
@@ -270,10 +279,11 @@ function Department({
   onLogout: () => void;
 }) {
   const desktopViewport = desktopAppearance !== undefined;
+  const showCounters = localMobile || source.stand;
   const [detailDiagnostics, setDetailDiagnostics] = useState(false);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [editingEnabled, setEditingEnabled] = useState(
-    () => readPreferences(source.demo).editingEnabled,
+    () => readPreferences(source.demo || source.stand).editingEnabled,
   );
   const writeEnabled = allowWrite && editingEnabled;
   const [editingPreferenceWarning, setEditingPreferenceWarning] = useState("");
@@ -318,7 +328,7 @@ function Department({
   const [desktopGridOpen, setDesktopGridOpen] = useState(false);
   useEffect(() => { if (!desktopViewport) setDesktopGridOpen(false); }, [desktopViewport]);
   useLayoutEffect(() => {
-    if (desktopViewport) onDesktopTab(tab);
+    if (desktopViewport || localMobile) onDesktopTab(tab);
   }, [tab, desktopViewport, onDesktopTab]);
   const selectedOrigin = selected && source.transfer?.origin(selected);
   const movingOrigin = moving && source.transfer?.origin(moving);
@@ -396,16 +406,18 @@ function Department({
     [patients, unknown],
   );
   useEffect(() => {
-    if (tab === "general")
+    if (localMobile || tab === "general" || (source.stand && tab === "patients"))
       active.forEach((p) => {
         void store.request(p.cardId);
       });
-  }, [active, tab, store]);
+  }, [active, tab, store, source.stand]);
   useEffect(() => {
     if (selected) void store.request(selected.cardId);
   }, [selected, store]);
-  const [zone, setZone] = useState(deviceZone),
-    [zoneDraft, setZoneDraft] = useState(deviceZone),
+  const clinicZone = source.stand ? "Europe/Moscow"
+    : localMobile && branch?.timeZone && validZone(branch.timeZone) ? branch.timeZone : null;
+  const [zone, setZone] = useState(() => clinicZone ?? deviceZone()),
+    [zoneDraft, setZoneDraft] = useState(zone),
     [zoneError, setZoneError] = useState(""),
     [manualClock, setManualClock] = useState<string | null>(null);
   const clock =
@@ -551,6 +563,63 @@ function Department({
       ),
     [active, snapshot, period, source.demo, zone],
   );
+  function patientCounters(p: Patient) {
+    const counters = [0, 1].map((offset) => {
+      const at = currentHourStart(now, zone) + offset * HOUR;
+      const data = snapshot.get(p.cardId);
+      let schedule = patientSchedules.get(p.cardId);
+      if (showCounters && data?.hasData && (!period || at < period.start || at >= period.end)) {
+        const hourPeriod = resolvePeriod(sheetPeriods([p]), initialDay(at, clock, zone), clock, zone, "auto", at);
+        schedule = hourPeriod && hourPeriod.start <= at && at < hourPeriod.end
+          ? buildPatientSchedule(data.indexes, p, hourPeriod, source.demo ? DEMO_SCHEDULE_POLICY : API_SCHEDULE_POLICY, "ALL", zone)
+          : undefined;
+      }
+      const summary = schedule
+        ? summaryForHour(schedule, at, now, zone)
+        : null;
+      return {
+        at,
+        label: offset === 0 ? "Сейчас" : "След. час",
+        icon: offset === 0 ? "⌁" : "◷",
+        status: showCounters && data?.phase === "error" ? "unknown" : summary?.status ?? "loading",
+        value: summary && (!showCounters || schedule?.complete || summary.unmarked)
+          ? summary.unmarked : null,
+        partial: showCounters
+          ? data?.phase === "error" || (data?.phase === "ready" && !schedule?.complete)
+          : !schedule?.complete || data?.phase !== "ready",
+        failed: data?.phase === "error" && !data?.hasData,
+        unavailable: showCounters && data?.phase === "ready" && !schedule?.complete,
+      };
+    });
+    return (
+      <span
+        className={showCounters ? "patient-card-counters stand-counters" : "patient-card-counters"}
+        aria-label="Почасовая сводка"
+      >
+        {counters.map((counter, offset) => (
+          <span
+            className={
+              offset === 0
+                ? "patient-hour-now"
+                : "patient-hour-next"
+            }
+            key={counter.at}
+            data-status={counter.status}
+          >
+            <span className="patient-hour-icon" aria-hidden="true">
+              {counter.icon}
+            </span>
+            <span>{counter.label}: </span>
+            <b>
+              {counter.failed ? "Ошибка" : counter.value !== null ? counter.value
+                : counter.unavailable ? "—" : showCounters ? "Загрузка…" : "…"}
+            </b>
+            {counter.partial && <span className="patient-counter-warning" aria-label="Данные неполные">⚠</span>}
+          </span>
+        ))}
+      </span>
+    );
+  }
   const scheduleDiagnostics = useMemo(
     () =>
       active.flatMap((p) =>
@@ -581,6 +650,98 @@ function Department({
     setDay(initialDay(Date.now(), clock, zone));
     setChoice("auto");
   }
+  const timeControls = (
+    <>
+      <label>
+        Часовой пояс IANA
+        <div className="inline">
+          <input
+            aria-label="Часовой пояс IANA"
+            value={zoneDraft}
+            onChange={(e) => setZoneDraft(e.target.value)}
+            placeholder="Europe/Moscow"
+          />
+          <button
+            className="secondary small"
+            onClick={() => {
+              if (validZone(zoneDraft)) {
+                setZone(zoneDraft);
+                setZoneError("");
+              } else
+                setZoneError(
+                  "Неизвестный часовой пояс. Пример: Europe/Moscow",
+                );
+            }}
+          >
+            Применить
+          </button>
+        </div>
+      </label>
+      {zoneError && <ErrorBox message={zoneError} />}
+      <p className="micro">
+        {clinicZone ? "Часовой пояс клиники — " + clinicZone : "По умолчанию зона устройства. Сверьте её с зоной клиники."}
+      </p>
+      <label>
+        Начало смены
+        <input
+          aria-label="Начало смены"
+          type="time"
+          value={clock}
+          onChange={(e) => setManualClock(e.target.value)}
+        />
+      </label>
+      <p className="micro">
+        {manualClock !== null
+          ? "Задано вручную."
+          : clock
+            ? localMobile ? "По расписанию филиала." : "Из workShiftStart филиала."
+            : "Формат начала смены неизвестен. Укажите время вручную."}{" "}
+        При наличии соответствующего листа режим «Авто» использует его
+        реальные границы.
+      </p>
+    </>
+  );
+  const intervalControls = (
+    <>
+      <label>
+        Источник интервала
+        <select
+          aria-label="Источник интервала"
+          value={choice}
+          onChange={(e) => setChoice(e.target.value)}
+        >
+          <option value="auto">
+            Авто · реальные листы, затем начало смены
+          </option>
+          <option value="shift">
+            Начало смены · соседние календарные сутки
+          </option>
+          {periods.map((p) => (
+            <option key={p.key} value={p.key}>
+              Лист {formatStamp(p.start, zone)} →{" "}
+              {formatStamp(p.end, zone)} · {p.patients} карт
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="micro">
+        {period
+          ? `${period.source === "sheet" ? "Реальные границы листа" : "Интервал от начала смены"}: ${formatStamp(period.start, zone)} → ${formatStamp(period.end, zone)}`
+          : "Интервал не определён. Неоднозначное время DST не выбирается автоматически."}
+      </p>
+      {period?.warnings.map((w) => (
+        <p key={w} className="notice">
+          {w}
+        </p>
+      ))}
+      {selected &&
+        patientPeriodWarnings(selected, period).map((w) => (
+          <p key={w} className="notice">
+            {w}
+          </p>
+        ))}
+    </>
+  );
   const periodBar = (
     <WardShift period={period} now={now} zone={zone}>
       <div className="day-nav compact-day">
@@ -601,7 +762,7 @@ function Department({
           <small>
             {period
               ? `${formatTime(period.start, zone)} → ${tab === "general" && formatDate(period.start, zone) === formatDate(period.end, zone) ? "" : formatDate(period.end, zone) + " "}${formatTime(period.end, zone)}`
-              : "Откройте настройки времени"}
+              : localMobile ? "Проверьте время смены" : "Откройте настройки времени"}
           </small>
         </div>
         <button
@@ -621,6 +782,15 @@ function Department({
         </button>
         <span>{tab === "general" && zone === "Europe/Moscow" ? "МСК" : zone}</span>
       </div>
+      {localMobile && (
+        <div className="shift-options">
+          {intervalControls}
+          <details>
+            <summary>Часовой пояс и начало смены</summary>
+            {timeControls}
+          </details>
+        </div>
+      )}
     </WardShift>
   );
   const categories = [...FILTERS, ...extraCategories.map((c) => [c, LABELS[c] || c])];
@@ -652,7 +822,8 @@ function Department({
     () => (selected ? [selected] : []),
     [selected],
   );
-  const [autoRefresh, setAutoRefresh] = useState(false),
+  const departmentRefresh = useState(false);
+  const [autoRefresh, setAutoRefresh] = refreshPreference ?? departmentRefresh,
     [refreshingAll, setRefreshingAll] = useState(false),
     [lastSuccess, setLastSuccess] = useState<number | null>(null);
   const refreshingRef = useRef(false),
@@ -722,12 +893,13 @@ function Department({
     }
   }
   useOptionalRefresh(autoRefresh && tab !== "archive", refreshDepartment);
-  const connectionLabel = source.demo ? "Демо · без подключения к API"
+  const connectionLabel = source.stand ? (localMobile ? "Учебные данные" : "Тестовый стенд · учебные данные")
+    : source.demo ? "Демо · без подключения к API"
     : !branch || !departmentId ? "Отделение не выбрано"
     : patientsLoading || refreshingAll ? "Обновление данных…"
     : patientsError ? "Не удалось обновить пациентов"
     : errors ? "Назначения загружены не полностью"
-    : patientsTime ? "Список пациентов получен" : "Ожидаем ответ API";
+    : patientsTime ? "Список пациентов получен" : localMobile ? "Подключение…" : "Ожидаем ответ API";
   // An empty hour/category, a failed request or an unknown card status is not
   // evidence that the department has no active prescriptions. Use all categories.
   const confirmedNoOrders = desktopViewport && tab === "general" && !history &&
@@ -834,7 +1006,7 @@ function Department({
           now={now}
           onSelect={selectGrid}
         />
-      ) : <p className="notice">Укажите интервал в настройках.</p>)}
+      ) : <p className="notice">{intervalNotice}</p>)}
     </DesktopGridDialog>
   ) : null;
   const desktopMeasurements = selected ? (
@@ -843,7 +1015,7 @@ function Department({
       <DataState data={selectedData} onRetry={() => void store.request(selected.cardId, true)} />
       {selectedData?.phase === "ready" && (period
         ? <Feed indexes={selectedData.indexes} period={period} zone={zone} category="MONITORING" onSelect={select} />
-        : <p className="notice">Укажите интервал в настройках.</p>)}
+        : <p className="notice">{intervalNotice}</p>)}
     </div>
   ) : null;
   const desktopHistory = selected ? (
@@ -861,10 +1033,52 @@ function Department({
       {!writeEnabled && <p className="micro">Изменение фотографий отключено в настройках.</p>}
     </div>
   ) : null;
+  const appearanceSetting = desktopAppearance && (
+    <section className={localMobile ? "desktop-theme-setting" : "panel desktop-theme-setting"}>
+      <h2>Оформление на компьютере</h2>
+      <label>
+        {localMobile ? "Тема" : "Тема интерфейса"}
+        <select aria-label="Тема интерфейса" value={desktopAppearance.theme} onChange={(event) =>
+          desktopAppearance.selectTheme(event.currentTarget.value === "light" ? "light" : "dark")
+        }>
+          <option value="dark">Тёмная</option>
+          <option value="light">Светлая</option>
+        </select>
+      </label>
+      {desktopAppearance.saveFailed && (
+        <p className="micro warning" role="status">Тема изменена, но браузер не разрешил сохранить выбор. При следующем открытии он может сброситься.</p>
+      )}
+    </section>
+  );
+  const editingControl = (
+    <label className="checkbox">
+      <input
+        type="checkbox"
+        aria-label="Разрешить редактирование"
+        disabled={!allowWrite}
+        checked={writeEnabled}
+        onChange={(e) => {
+          setEditingEnabled(e.target.checked);
+          setWriteNotice("");
+          setEditingPreferenceWarning(
+            saveEditingPreference(e.target.checked, source.demo || source.stand)
+              ? ""
+              : "Не удалось сохранить настройку в браузере. Выбор действует в текущем сеансе.",
+          );
+        }}
+      />
+      Разрешить редактирование
+    </label>
+  );
+  const updateStatus = !branch || !departmentId ? "Выберите отделение"
+    : patientsError ? "Список пациентов не обновлён"
+    : errors ? "Часть назначений не загружена"
+    : pending || refreshingAll ? "Обновление данных…"
+    : lastSuccess ? "Данные обновлены в " + formatTime(lastSuccess, zone) : "Получение данных…";
   return (
     <>
       {!allowWrite && <ReadOnlyBanner />}
-      {desktopViewport && <DesktopWorkspace connectionLabel={connectionLabel} tab={tab} branches={branches} branch={branch} departmentId={departmentId} selectors={selectors} onTab={changeTab} onLogout={onLogout} patients={patients} visible={visible} selected={selected} selectedData={selectedData} demo={source.demo} loading={patientsLoading} error={patientsError} showUnknown={unknown} unknownCount={unknownPatients.length} onShowUnknown={setUnknown} onSelect={openPatient} onRefresh={() => void refreshDepartment(true)} refreshing={refreshingAll} onAdd={source.entities && branch && departmentId ? () => { dischargingRef.current = true; setPatientEntity({}); } : undefined} canAdd={!!source.entities && !!branch && !!departmentId && writeEnabled && !patientsLoading && !refreshingAll} onClearSelection={() => { setSelected(null); setPatientActionsOpen(false); }} patientContent={{ overview: desktopOverview, prescriptions: desktopAppointments, measurements: desktopMeasurements, history: desktopHistory, photos: desktopPhotos }} />}
+      {desktopViewport && <DesktopWorkspace connectionLabel={connectionLabel} tab={tab} branches={branches} branch={branch} departmentId={departmentId} selectors={selectors} onTab={changeTab} onLogout={onLogout} patients={patients} visible={visible} selected={selected} selectedData={selectedData} patientCounters={showCounters ? patientCounters : undefined} demo={source.demo} loading={patientsLoading} error={patientsError} showUnknown={unknown} unknownCount={unknownPatients.length} onShowUnknown={setUnknown} onSelect={openPatient} onRefresh={() => void refreshDepartment(true)} refreshing={refreshingAll} onAdd={source.entities && branch && departmentId ? () => { dischargingRef.current = true; setPatientEntity({}); } : undefined} canAdd={!!source.entities && !!branch && !!departmentId && writeEnabled && !patientsLoading && !refreshingAll} onClearSelection={() => { setSelected(null); setPatientActionsOpen(false); }} patientContent={{ overview: desktopOverview, prescriptions: desktopAppointments, measurements: desktopMeasurements, history: desktopHistory, photos: desktopPhotos }} />}
       {desktopViewport && tab === "patients" && !desktopGridVisible && (
         <SaveNotice key={writeNotice} message={writeNotice} onExpire={clearWriteNotice} />
       )}
@@ -884,6 +1098,9 @@ function Department({
           message={writeNotice}
           onExpire={clearWriteNotice}
         />
+        {localMobile && source.stand && !desktopViewport && tab !== "settings" && (
+          <p className="practice-note">Учебное отделение · вымышленные данные</p>
+        )}
         {source.demo && tab !== "general" && !cardOpen && (
           <p className="demo-banner">
             ДЕМО · Вымышленные данные · без запросов к API
@@ -903,6 +1120,44 @@ function Department({
           ) : (
             <p className="notice">Архив недоступен в этом источнике данных.</p>
           )
+        ) : tab === "settings" && localMobile ? (
+          <article className="panel compact-settings" aria-labelledby="settings-heading">
+            <h1 id="settings-heading">Настройки</h1>
+            <section>
+              <h2>Отделение</h2>
+              {selectors}
+              {preferenceWarning && <p className="micro warning">{preferenceWarning}</p>}
+            </section>
+            <section>
+              <h2>Подключение</h2>
+              <div className="connection-row">
+                <p>{source.stand ? "Учебное отделение" : source.demo ? "Примеры Test3" : "Подключено к CleverVet"}</p>
+                <button type="button" className="secondary" onClick={onLogout}>Выйти</button>
+              </div>
+            </section>
+            {source.results && (
+              <section>
+                <h2>Отметки выполнения</h2>
+                {editingControl}
+                {!allowWrite && <p className="micro">В этом отделении доступен только просмотр.</p>}
+                {editingPreferenceWarning && <p className="micro warning">{editingPreferenceWarning}</p>}
+              </section>
+            )}
+            <section>
+              <h2>Обновление</h2>
+              <label className="checkbox">
+                <input type="checkbox" aria-label="Автообновление каждые 60 секунд"
+                  checked={autoRefresh} onChange={(e) => setAutoRefresh(e.target.checked)} />
+                Обновлять автоматически раз в минуту
+              </label>
+              <p className="micro" role="status">{updateStatus}</p>
+              {(patientsError || errors > 0) && (
+                <button className="secondary" disabled={pending || refreshingAll}
+                  onClick={() => void refreshDepartment()}>Повторить обновление</button>
+              )}
+            </section>
+            {appearanceSetting}
+          </article>
         ) : tab === "settings" ? (
           <>
             <div className="page-title">
@@ -911,23 +1166,7 @@ function Department({
                 v0.5.1 · {writeEnabled ? "Редактирование" : "Просмотр"}
               </span>
             </div>
-            {desktopAppearance && (
-              <section className="panel desktop-theme-setting">
-                <h2>Оформление на компьютере</h2>
-                <label>
-                  Тема интерфейса
-                  <select aria-label="Тема интерфейса" value={desktopAppearance.theme} onChange={(event) =>
-                    desktopAppearance.selectTheme(event.currentTarget.value === "light" ? "light" : "dark")
-                  }>
-                    <option value="dark">Тёмная</option>
-                    <option value="light">Светлая</option>
-                  </select>
-                </label>
-                {desktopAppearance.saveFailed && (
-                  <p className="micro warning" role="status">Тема изменена, но браузер не разрешил сохранить выбор. При следующем открытии он может сброситься.</p>
-                )}
-              </section>
-            )}
+            {appearanceSetting}
             <section className="panel">
               <h2>Отделение</h2>
               {selectors}
@@ -937,8 +1176,10 @@ function Department({
             </section>
             <section className="panel">
               <h2>Подключение</h2>
-              <p>{desktopViewport ? connectionLabel : source.demo ? "Локальное демо" : "Подключено"}</p>
-              {desktopViewport ? (
+              <p>{desktopViewport || source.stand ? connectionLabel : source.demo ? "Локальное демо" : "Подключено"}</p>
+              {source.stand ? (
+                <p className="micro">Открытая вкладка сохраняет доступ до выхода, отзыва или истечения приглашённого сеанса.</p>
+              ) : desktopViewport ? (
                 <p className="micro">{source.demo ? "Учебный сеанс. Данные демонстрационные." : "Текущий сеанс CleverVet. При истечении доступа потребуется повторный вход."}</p>
               ) : <p className="micro">
                 Токен сохраняется в хранилище Test2 до выхода или истечения.{" "}
@@ -956,8 +1197,8 @@ function Department({
               </p>
               <p className="micro">
                 Назначения: готово {finished - errors} / {active.length}, ошибок{" "}
-                {errors}, незавершённых {active.length - finished}. Не все
-                endpoints CORS проверены до реального запроса.
+                {errors}, незавершённых {active.length - finished}.
+                {!source.stand && " Не все endpoints CORS проверены до реального запроса."}
               </p>
               <button className="secondary full" onClick={onLogout}>
                 Выйти и очистить данные
@@ -966,24 +1207,7 @@ function Department({
             {source.results && (
               <section className="panel">
                 <h2>Отметки выполнения</h2>
-                <label className="checkbox">
-                  <input
-                    type="checkbox"
-                    aria-label="Разрешить редактирование"
-                    disabled={!allowWrite}
-                    checked={writeEnabled}
-                    onChange={(e) => {
-                      setEditingEnabled(e.target.checked);
-                      setWriteNotice("");
-                      setEditingPreferenceWarning(
-                        saveEditingPreference(e.target.checked, source.demo)
-                          ? ""
-                          : "Не удалось сохранить настройку в браузере. Выбор действует в текущем сеансе.",
-                      );
-                    }}
-                  />
-                  Разрешить редактирование
-                </label>
+                {editingControl}
                 <p className="micro">
                   {source.demo
                     ? "Только вымышленные данные; изменения остаются в памяти демо."
@@ -1028,90 +1252,8 @@ function Department({
             />
             <section className="panel">
               <h2>Время и интервал</h2>
-              <label>
-                Часовой пояс IANA
-                <div className="inline">
-                  <input
-                    aria-label="Часовой пояс IANA"
-                    value={zoneDraft}
-                    onChange={(e) => setZoneDraft(e.target.value)}
-                    placeholder="Europe/Moscow"
-                  />
-                  <button
-                    className="secondary small"
-                    onClick={() => {
-                      if (validZone(zoneDraft)) {
-                        setZone(zoneDraft);
-                        setZoneError("");
-                      } else
-                        setZoneError(
-                          "Неизвестный часовой пояс. Пример: Europe/Moscow",
-                        );
-                    }}
-                  >
-                    Применить
-                  </button>
-                </div>
-              </label>
-              {zoneError && <ErrorBox message={zoneError} />}
-              <p className="micro">
-                По умолчанию зона устройства. Сверьте её с зоной клиники.
-              </p>
-              <label>
-                Начало смены
-                <input
-                  aria-label="Начало смены"
-                  type="time"
-                  value={clock}
-                  onChange={(e) => setManualClock(e.target.value)}
-                />
-              </label>
-              <p className="micro">
-                {manualClock !== null
-                  ? "Задано вручную."
-                  : clock
-                    ? "Из workShiftStart филиала."
-                    : "Формат начала смены неизвестен. Укажите время вручную."}{" "}
-                При наличии соответствующего листа режим «Авто» использует его
-                реальные границы.
-              </p>
-              <label>
-                Источник интервала
-                <select
-                  aria-label="Источник интервала"
-                  value={choice}
-                  onChange={(e) => setChoice(e.target.value)}
-                >
-                  <option value="auto">
-                    Авто · реальные листы, затем начало смены
-                  </option>
-                  <option value="shift">
-                    Начало смены · соседние календарные сутки
-                  </option>
-                  {periods.map((p) => (
-                    <option key={p.key} value={p.key}>
-                      Лист {formatStamp(p.start, zone)} →{" "}
-                      {formatStamp(p.end, zone)} · {p.patients} карт
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="micro">
-                {period
-                  ? `${period.source === "sheet" ? "Реальные границы листа" : "Интервал от начала смены"}: ${formatStamp(period.start, zone)} → ${formatStamp(period.end, zone)}`
-                  : "Интервал не определён. Неоднозначное время DST не выбирается автоматически."}
-              </p>
-              {period?.warnings.map((w) => (
-                <p key={w} className="notice">
-                  {w}
-                </p>
-              ))}
-              {selected &&
-                patientPeriodWarnings(selected, period).map((w) => (
-                  <p key={w} className="notice">
-                    {w}
-                  </p>
-                ))}
+              {timeControls}
+              {intervalControls}
             </section>
             <section className="panel">
               <h2>Диагностика</h2>
@@ -1195,6 +1337,7 @@ function Department({
           </>
         ) : tab === "patients" && !selected ? (
           <>
+            {localMobile && <h1 className="ward-sr">Пациенты</h1>}
             <div className="patient-home-header">
               <div className="patient-home-brand"><span className="patient-home-paw" aria-hidden="true"><svg viewBox="0 0 48 48" width="34" height="34" fill="currentColor"><ellipse cx="24" cy="31" rx="12" ry="9"/><ellipse cx="10" cy="19" rx="5" ry="7" transform="rotate(-25 10 19)"/><ellipse cx="19" cy="12" rx="5" ry="7"/><ellipse cx="30" cy="12" rx="5" ry="7"/><ellipse cx="39" cy="19" rx="5" ry="7" transform="rotate(25 39 19)"/></svg></span><span><b>CleverVet Mobile</b><small>СТАЦИОНАР</small></span></div>
               <div className="patient-home-actions">
@@ -1216,23 +1359,6 @@ function Department({
             )}
             <div className="patient-list">
               {visible.map((p) => {
-                const counters = [0, 1].map((offset) => {
-                  const at = currentHourStart(now, zone) + offset * HOUR;
-                  const schedule = patientSchedules.get(p.cardId);
-                  const data = snapshot.get(p.cardId);
-                  const summary = schedule
-                    ? summaryForHour(schedule, at, now, zone)
-                    : null;
-                  return {
-                    at,
-                    label: offset === 0 ? "Сейчас" : "След. час",
-                    icon: offset === 0 ? "⌁" : "◷",
-                    status: summary?.status ?? "loading",
-                    value: summary ? summary.unmarked : null,
-                    partial: !schedule?.complete || data?.phase !== "ready",
-                    failed: data?.phase === "error" && !data?.hasData,
-                  };
-                });
                 const meta = [p.species && "species", (p.gender === "MALE" || p.gender === "FEMALE") && "gender", p.weight && "weight"].filter(Boolean);
                 return (
                   <article className="patient-tile" key={p.id}>
@@ -1258,31 +1384,7 @@ function Department({
                         <span className="patient-card-severity">
                           <SeverityBadge value={p.severity} />
                         </span>
-                        <span
-                          className="patient-card-counters"
-                          aria-label="Почасовая сводка"
-                        >
-                          {counters.map((counter, offset) => (
-                            <span
-                              className={
-                                offset === 0
-                                  ? "patient-hour-now"
-                                  : "patient-hour-next"
-                              }
-                              key={counter.at}
-                              data-status={counter.status}
-                            >
-                              <span className="patient-hour-icon" aria-hidden="true">
-                                {counter.icon}
-                              </span>
-                              <span>{counter.label}: </span>
-                              <b>
-                                {counter.failed ? "Ошибка" : counter.value === null ? "…" : counter.value}
-                              </b>
-                              {counter.partial && <span className="patient-counter-warning" aria-label="Данные неполные">⚠</span>}
-                            </span>
-                          ))}
-                        </span>
+                        {patientCounters(p)}
                       </span>
                     </button>
                     <button
@@ -1450,7 +1552,7 @@ function Department({
                       onSelect={selectGrid}
                     />
                   ) : (
-                    <p className="notice">Укажите интервал в настройках.</p>
+                    <p className="notice">{intervalNotice}</p>
                   )}
                 </>
               )}

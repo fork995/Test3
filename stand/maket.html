@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Макеты CleverVet</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #141518;
+      --card: #1e2024;
+      --control: #26292e;
+      --border: #454c57;
+      --text: #f3f5f8;
+      --muted: #b7bfcc;
+      --accent: #fa9756;
+      font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { width: min(1056px, 100% - 32px); margin: 36px auto 64px; }
+    h1 { margin: 0 0 24px; font-size: 1.65rem; }
+    h2 { margin: 0 0 12px; font-size: 1.15rem; }
+    .examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; }
+    .preview, .settings { background: var(--card); border: 1px solid var(--border); border-radius: 12px; }
+    .preview { padding: 16px; }
+    .demo { display: grid; grid-template-columns: auto minmax(0, 1fr); min-height: 214px; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; }
+    .rail { display: grid; align-content: start; gap: 6px; width: 136px; padding: 8px; border-right: 1px solid var(--border); overflow: hidden; }
+    .rail.small { width: 46px; }
+    .rail button { display: flex; width: 100%; gap: 8px; align-items: center; padding-inline: 8px; text-align: left; }
+    .rail button svg { width: 14px; flex: 0 0 14px; }
+    .rail button[aria-current="page"] { color: var(--accent); border-color: var(--accent); }
+    .label { white-space: nowrap; }
+    .rail.small .label { visibility: hidden; }
+    .content { min-width: 0; padding: 10px; }
+    .content h3 { margin: 0 0 10px; }
+    .content button { max-width: 100%; }
+    .panel { display: grid; gap: 8px; border: 1px solid var(--border); padding: 10px; margin-top: 8px; border-radius: 8px; background: var(--card); }
+    .panel select { width: 100%; min-width: 0; }
+    .panel[hidden] { display: none; }
+    .panel p, .settings p { margin: 0; color: var(--muted); }
+    button, select {
+      font: inherit; color: inherit; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--control); padding: 7px 10px; min-height: 44px;
+    }
+    button { cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .settings { margin-top: 28px; padding: 16px; max-width: 620px; }
+    .settings section { display: grid; gap: 6px; padding: 14px 0; border-top: 1px solid var(--border); }
+    .settings h3 { font-size: 1rem; margin: 0; }
+    .settings label { display: flex; align-items: center; min-height: 44px; gap: 8px; }
+    .settings select { width: 100%; }
+    .settings input { inline-size: 18px; block-size: 18px; accent-color: var(--accent); }
+    .desktop-theme { display: none !important; }
+    @media (min-width: 1024px) { .settings .desktop-theme { display: grid !important; } }
+    @media (max-width: 540px) {
+      :root { --bg: #211c1a; --card: #3a302c; --control: #302925; --border: #594a43; --text: #eae4df; --muted: #bdb2aa; --accent: #e87836; }
+      .rail { width: 120px; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Макеты CleverVet</h1>
+  <div class="examples">
+    <article class="preview" data-motion="fade">
+      <h2>Плавная смена подписей</h2>
+      <div class="demo">
+        <nav class="rail" aria-label="Меню первого варианта">
+          <button type="button" class="demo-link" aria-current="page" aria-label="Пациенты" title="Пациенты">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="2"/></svg><span class="label">Пациенты</span>
+          </button>
+          <button type="button" class="demo-link" aria-label="Общая лента" title="Общая лента">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 4h2m2 0h8M2 8h2m2 0h8M2 12h2m2 0h8"/></svg><span class="label">Общая лента</span>
+          </button>
+          <button type="button" class="rail-toggle" aria-label="Свернуть меню" aria-expanded="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 3h12M2 8h12M2 13h12"/></svg>
+            <span class="label">Свернуть</span>
+          </button>
+        </nav>
+        <div class="content">
+          <h3>Пациенты</h3>
+          <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="panel-a">Категория</button>
+          <div class="panel" id="panel-a" hidden>
+            <label for="category-a">Показывать</label>
+            <select id="category-a"><option>Все назначения</option><option>Мониторинг</option><option>Процедуры</option></select>
+          </div>
+        </div>
+      </div>
+    </article>
+    <article class="preview" data-motion="shift">
+      <h2>Короткое смещение панели</h2>
+      <div class="demo">
+        <nav class="rail" aria-label="Меню второго варианта">
+          <button type="button" class="demo-link" aria-current="page" aria-label="Пациенты" title="Пациенты">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="2"/></svg><span class="label">Пациенты</span>
+          </button>
+          <button type="button" class="demo-link" aria-label="Общая лента" title="Общая лента">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 4h2m2 0h8M2 8h2m2 0h8M2 12h2m2 0h8"/></svg><span class="label">Общая лента</span>
+          </button>
+          <button type="button" class="rail-toggle" aria-label="Свернуть меню" aria-expanded="true">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 3h12M2 8h12M2 13h12"/></svg>
+            <span class="label">Свернуть</span>
+          </button>
+        </nav>
+        <div class="content">
+          <h3>Пациенты</h3>
+          <button type="button" class="panel-toggle" aria-expanded="false" aria-controls="panel-b">Категория</button>
+          <div class="panel" id="panel-b" hidden>
+            <label for="category-b">Показывать</label>
+            <select id="category-b"><option>Все назначения</option><option>Мониторинг</option><option>Процедуры</option></select>
+          </div>
+        </div>
+      </div>
+    </article>
+  </div>
+  <article class="settings" aria-labelledby="settings-heading">
+    <h2 id="settings-heading">Компактные настройки</h2>
+    <section>
+      <h3>Отделение</h3>
+      <label for="branch">Филиал</label>
+      <select id="branch"><option>Учебная клиника</option></select>
+      <label for="ward">Отделение</label>
+      <select id="ward"><option>Стационар</option><option>Наблюдение</option></select>
+    </section>
+    <section>
+      <h3>Подключение</h3>
+      <p>Тестовый стенд подключён</p>
+      <button type="button" id="leave">Выйти</button>
+      <p id="logout-feedback" role="status"></p>
+    </section>
+    <section>
+      <h3>Отметки выполнения</h3>
+      <label><input type="checkbox" checked> Разрешить редактирование</label>
+    </section>
+    <section>
+      <h3>Обновление</h3>
+      <label><input type="checkbox"> Обновлять автоматически раз в минуту</label>
+      <p>Данные обновлены в 14:32</p>
+    </section>
+    <section class="desktop-theme">
+      <h3>Оформление на компьютере</h3>
+      <label for="theme">Тема</label>
+      <select id="theme"><option>Тёмная</option><option>Светлая</option></select>
+    </section>
+  </article>
+</main>
+<script>
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  for (const example of document.querySelectorAll(".preview")) {
+    const rail = example.querySelector(".rail");
+    const labels = rail.querySelectorAll(".label");
+    const toggle = rail.querySelector(".rail-toggle");
+    const panel = example.querySelector(".panel");
+    const anchor = example.querySelector(".panel-toggle");
+    const shift = example.dataset.motion === "shift";
+    let panelAnimation;
+    const reveal = (target, duration, distance) => {
+      target.getAnimations().forEach(animation => animation.cancel());
+      if (reduced.matches) return;
+      const start = target === panel ? "translateY(" : "translateX(";
+      target.animate([{ opacity: 0, transform: start + distance + "px)" }, { opacity: 1, transform: "none" }],
+        { duration, easing: "cubic-bezier(.2,.8,.2,1)" });
+    };
+    toggle.addEventListener("click", () => {
+      const closed = rail.classList.toggle("small");
+      toggle.setAttribute("aria-expanded", String(!closed));
+      toggle.setAttribute("aria-label", closed ? "Развернуть меню" : "Свернуть меню");
+      if (!closed) labels.forEach(label => reveal(label, shift ? 180 : 120, shift ? -6 : 0));
+    });
+    for (const link of rail.querySelectorAll(".demo-link")) {
+      link.addEventListener("click", () => {
+        rail.querySelector('[aria-current="page"]').removeAttribute("aria-current");
+        link.setAttribute("aria-current", "page");
+        example.querySelector(".content h3").textContent = link.getAttribute("aria-label");
+      });
+    }
+    function closePanel() {
+      anchor.setAttribute("aria-expanded", "false");
+      panel.inert = true;
+      panel.getAnimations().forEach(animation => animation.cancel());
+      if (reduced.matches) {
+        panel.hidden = true;
+        return;
+      }
+      panelAnimation = panel.animate([{ opacity: 1, transform: "none" },
+        { opacity: 0, transform: shift ? "translateY(-4px)" : "none" }],
+        { duration: shift ? 110 : 90, easing: "ease-out" });
+      panelAnimation.onfinish = () => { panel.hidden = true; };
+    }
+    anchor.addEventListener("click", () => {
+      if (anchor.getAttribute("aria-expanded") === "true") {
+        closePanel();
+        return;
+      }
+      panelAnimation?.cancel();
+      anchor.setAttribute("aria-expanded", "true");
+      panel.inert = false;
+      panel.hidden = false;
+      reveal(panel, shift ? 160 : 120, shift ? -6 : 0);
+    });
+    example.addEventListener("keydown", event => {
+      if (event.key === "Escape" && anchor.getAttribute("aria-expanded") === "true") {
+        anchor.focus();
+        closePanel();
+      }
+    });
+  }
+  document.querySelector("#leave").addEventListener("click", () => {
+    document.querySelector("#logout-feedback").textContent = "В макете действие не завершает сеанс.";
+  });
+</script>
+</body>
+</html>

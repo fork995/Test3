@@ -2,6 +2,13 @@ node_modules
 app/node_modules
 app/.vite/
 app/coverage/
+app/dist-stand/
+app/dist-baseline/
+app/dist-local/
+mobile-backend/dist/
+.smoke-tools/
+.stand-local/
+__pycache__/
 *.log
 .env*
 .DS_Store

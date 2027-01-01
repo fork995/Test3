@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import type { Patient } from "./model";
 
 /** Confirmed patient.photo URL, never an attachment ID or a token-bearing URL. */
 export function patientPhotoUrl(value: unknown): string | null {
   if (typeof value !== "string" || value.length > 2048) return null;
+  if (import.meta.env.STAND_BUILD)
+    return /^stand-photo:[a-f0-9]{32}$/.test(value) ? value : null;
   try {
     const url = new URL(value);
     return url.protocol === "https:" &&
@@ -22,6 +24,28 @@ export function patientPhotoUrl(value: unknown): string | null {
     return null;
   }
 }
+export const StandPhotos = createContext<((id: string, signal: AbortSignal) => Promise<Blob>) | null>(null);
+
+function useStandPhoto(value: string | null) {
+  const load = useContext(StandPhotos);
+  const [photo, setPhoto] = useState<{ value: string; url: string } | null>(null);
+  useEffect(() => {
+    if (!load || !value) return;
+    const controller = new AbortController();
+    let url: string | undefined;
+    void load(value.slice("stand-photo:".length), controller.signal).then(blob => {
+      if (controller.signal.aborted) return;
+      url = URL.createObjectURL(blob);
+      setPhoto({ value, url });
+    }).catch(() => {});
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [load, value]);
+  return photo?.value === value ? photo.url : null;
+}
+
 export function PatientPhoto({
   patient,
   large = false,
@@ -36,10 +60,12 @@ export function PatientPhoto({
   animalFallback?: boolean;
 }) {
   // The bundled demo illustration is synthetic. Real URLs remain only in session memory/DOM.
+  const value = patientPhotoUrl(patient.photo);
+  const standPhoto = useStandPhoto(import.meta.env.STAND_BUILD ? value : null);
   const src =
-    demo && patient.photo === "demo-illustration"
+    (demo || import.meta.env.STAND_BUILD) && patient.photo === "demo-illustration"
       ? new URL("./demo-patient.svg", import.meta.url).href
-      : patientPhotoUrl(patient.photo);
+      : import.meta.env.STAND_BUILD ? standPhoto : value;
   const photo = (
     <Photo key={src ?? "letter"} src={src} name={patient.name} large={large} animalFallback={animalFallback} />
   );

@@ -69,6 +69,7 @@ export function WardMenu({ className, label, title, children }: {
     }
     function escape(e: KeyboardEvent) {
       if (e.key === "Escape" && menu.open) {
+        if (import.meta.env.LOCAL_BUILD && menu.closest("dialog")) e.preventDefault();
         menu.open = false;
         menu.querySelector("summary")?.focus();
       }
@@ -89,7 +90,8 @@ export function WardMenu({ className, label, title, children }: {
   return <details className={`ward-menu ${className}`} ref={ref}>
     <summary aria-label={label}>{title}</summary>
     <div className="ward-dropdown" onClick={e => {
-      if (e.target instanceof Element && e.target.closest("button")) ref.current!.open = false;
+      if (e.target instanceof Element && e.target.closest("button") && !e.target.closest(".shift-options"))
+        ref.current!.open = false;
     }}>{children}</div>
   </details>;
 }

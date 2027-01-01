@@ -8,7 +8,9 @@ export interface Preferences {
   department: DepartmentChoice | null;
 }
 const KEY = "clevervet.mobile.test3.preferences.v1";
-const DEMO_KEY = "clevervet.mobile.test3.demo-preferences.v1";
+const DEMO_KEY = import.meta.env.LOCAL_BUILD && import.meta.env.STAND_BUILD
+  ? "clevervet.mobile.local.practice-preferences.v1"
+  : "clevervet.mobile.test3.demo-preferences.v1";
 const defaults = (): Preferences => ({
   editingEnabled: true,
   department: null,

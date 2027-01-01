@@ -99,7 +99,9 @@ function DesktopSidebar({
         {!collapsed && (
           <span className="desktop-brand-copy">
             <strong>CleverVet</strong>
-            <small>Test3 · стационар</small>
+            <small>{import.meta.env.LOCAL_BUILD
+              ? import.meta.env.STAND_BUILD ? "Учебное отделение" : "Mobile · стационар"
+              : "Test3 · стационар"}</small>
           </span>
         )}
       </div>
@@ -151,7 +153,7 @@ function DesktopSidebar({
         </button>
         {!collapsed && (
           <button type="button" className="desktop-logout" onClick={onLogout}>
-            Выйти и очистить данные
+            {import.meta.env.LOCAL_BUILD && import.meta.env.STAND_BUILD ? "Выйти из демо" : "Выйти и очистить данные"}
           </button>
         )}
       </div>
@@ -175,6 +177,7 @@ function DesktopPatientList({
   onAdd,
   canAdd,
   demo,
+  patientCounters,
 }: {
   departmentName?: string;
   patients: Patient[];
@@ -191,6 +194,7 @@ function DesktopPatientList({
   onAdd?: () => void;
   canAdd: boolean;
   demo: boolean;
+  patientCounters?: (patient: Patient) => ReactNode;
 }) {
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<"all" | "active" | "unknown">("active");
@@ -310,6 +314,7 @@ function DesktopPatientList({
                         <small>{patientFacts(patient).join(" · ") || "Данные не указаны"}</small>
                       </span>
                     </span>
+                    {cardState(patient) === "active" && patientCounters?.(patient)}
                   </td>
                   <td>
                     <span className={`desktop-status desktop-status-${cardState(patient)}`}>{statusLabel(patient)}</span>
@@ -350,6 +355,7 @@ export function DesktopWorkspace({
   canAdd,
   onClearSelection,
   patientContent,
+  patientCounters,
 }: {
   tab: WorkspaceTab;
   branches: Branch[];
@@ -376,6 +382,7 @@ export function DesktopWorkspace({
   canAdd: boolean;
   onClearSelection: () => void;
   patientContent: Record<Exclude<PatientTab, "measurements">, ReactNode> & { measurements?: ReactNode };
+  patientCounters?: (patient: Patient) => ReactNode;
 }) {
   const [patientTab, setPatientTab] = useState<PatientTab>("overview");
   useEffect(() => setPatientTab("overview"), [selected?.cardId]);
@@ -408,6 +415,7 @@ export function DesktopWorkspace({
             onAdd={onAdd}
             canAdd={canAdd}
             demo={demo}
+            patientCounters={patientCounters}
           />
           <section className="desktop-patient-card" aria-label="Карточка выбранного пациента">
             {selected ? (

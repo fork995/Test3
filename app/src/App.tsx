@@ -42,6 +42,8 @@ import {
 type AuthOrigin = "manual" | "clipboard" | "stay" | "restored" | "demo";
 
 function expiredSessionMessage(origin: AuthOrigin) {
+  if (import.meta.env.LOCAL_BUILD)
+    return "Срок действия сеанса CleverVet истёк.";
   if (origin === "stay")
     return "Срок действия сеанса истёк. Откройте оригинальный CleverVet, затем снова откройте Test2.";
   if (origin === "clipboard")
@@ -98,7 +100,9 @@ export function App() {
       setMessage(
         cleared
           ? message
-          : `${message} Safari не разрешил очистить сохранённую запись; удалите данные сайта Test2 в настройках Safari.`,
+          : import.meta.env.LOCAL_BUILD
+            ? `${message} Не удалось удалить сохранённый сеанс. Очистите данные этого сайта в настройках браузера.`
+            : `${message} Safari не разрешил очистить сохранённую запись; удалите данные сайта Test2 в настройках Safari.`,
       );
       setRestoreState({ status: "idle", candidate: null });
     },
@@ -258,7 +262,7 @@ export function App() {
                 setMessage("");
               }}
             >
-              Войти другим способом
+              {import.meta.env.LOCAL_BUILD ? "Сбросить сохранённый доступ" : "Войти другим способом"}
             </button>
           </section>
         </main>
@@ -278,7 +282,7 @@ export function App() {
             desktopAppearance={desktopAppearance}
             source={session.source}
             branches={session.branches}
-            initialTab={session.startOnPatients ? "patients" : undefined}
+            initialTab={import.meta.env.LOCAL_BUILD || session.startOnPatients ? "patients" : undefined}
             onLogout={() => {
               const deletion = session.source.revokePhotoSession?.();
               markStayLogout();
@@ -308,6 +312,8 @@ export function App() {
             authOrigin,
             persistenceWarning,
           ) => {
+            if (import.meta.env.LOCAL_BUILD && authOrigin === "stay")
+              history.replaceState(history.state, "", "/");
             clearStayLogout();
             window.dispatchEvent(new CustomEvent("clevervet-mobile:test3-stay-connected:v1"));
             clearAuthImportParameter();
@@ -388,7 +394,7 @@ function Connect({
       setError(
         quick
           ? "В буфере нет корректного токена CleverVet."
-          : stay
+          : stay || import.meta.env.LOCAL_BUILD
             ? "Stay передал некорректные данные авторизации. Откройте оригинальный CleverVet и обновите страницу."
             : "Введите Bearer JWT без пробелов.",
       );
@@ -442,7 +448,7 @@ function Connect({
       source.close();
       if (current === sequence.current)
         setError(
-          (quick || stay) &&
+          !import.meta.env.LOCAL_BUILD && (quick || stay) &&
             error instanceof ApiError &&
             (error.kind === "Unauthorized" || error.kind === "Forbidden")
             ? stay
@@ -453,6 +459,7 @@ function Connect({
     } finally {
       token = "";
       if (current === sequence.current) {
+        if (import.meta.env.LOCAL_BUILD) stayAttempted.current = false;
         pending.current = null;
         busyRef.current = false;
         setBusy(false);
@@ -493,15 +500,73 @@ function Connect({
       stayAttempted.current = true;
       void connectToken(transfer.token, "stay", null, transfer.idToken);
     };
-    const bridgeReady = () => requestStayAuth();
+    const bridgeReady = () => {
+      if (!import.meta.env.LOCAL_BUILD || !stayAutoBlocked()) requestStayAuth();
+    };
     window.addEventListener(STAY_TOKEN_EVENT, receive);
     window.addEventListener(STAY_BRIDGE_READY_EVENT, bridgeReady);
-    requestStayAuth();
+    bridgeReady();
     return () => {
       window.removeEventListener(STAY_TOKEN_EVENT, receive);
       window.removeEventListener(STAY_BRIDGE_READY_EVENT, bridgeReady);
     };
   }, []);
+  const demoControls = (
+    <>
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={big}
+          onChange={(e) => setBig(e.target.checked)}
+        />
+        Большой набор: 360 назначений
+      </label>
+      <button
+        className="secondary full"
+        disabled={busy}
+        onClick={() => void connect(undefined, true)}
+      >
+        Открыть демо
+      </button>
+    </>
+  );
+  if (import.meta.env.LOCAL_BUILD) {
+    const recovery = new URLSearchParams(location.search).get("restore") === "1";
+    return (
+      <main className="connect-page local-status">
+        <p className="eyebrow">CleverVet Mobile</p>
+        <h1>{recovery ? "Восстановление доступа" : "Пациенты"}</h1>
+        <section className="panel" aria-label="Состояние подключения">
+          <p role="status">{busy ? "Проверяем доступ в CleverVet…" :
+            message || "Нет действующего доступа к CleverVet в этом браузере."}</p>
+          {error && <ErrorBox message={error} />}
+          {recovery ? (
+            <>
+              <p className="muted">Здесь можно повторить проверку доступа в этом браузере. Обновление в Safari на другом устройстве само по себе не подключит этот компьютер.</p>
+              <button type="button" className="secondary full" disabled={busy} onClick={() => {
+                clearStayLogout();
+                location.reload();
+              }}>Повторить проверку</button>
+              <a href="/">К пациентам</a>
+            </>
+          ) : !busy && <a href="/?restore=1">Восстановить доступ</a>}
+        </section>
+        {!busy && (
+          <section className="demo-card">
+            <div className="practice-links">
+              <a className="secondary full" href="/demo/">Открыть учебное отделение</a>
+              <a href="/demo/?motion=2">Предпросмотр анимации · вариант 2</a>
+            </div>
+            <details className="test3-examples">
+              <summary>Примеры Test3</summary>
+              <p className="micro">Встроенные примеры без подключения к сети.</p>
+              {demoControls}
+            </details>
+          </section>
+        )}
+      </main>
+    );
+  }
   return (
     <main className="connect-page">
       <p className="eyebrow">Мобильное рабочее место</p>
@@ -586,25 +651,9 @@ function Connect({
       <section className="demo-card">
         <div>
           <h2>Сначала познакомиться</h2>
-          <p className="micro">
-            Обезличенные примеры. Без токена и запросов к API.
-          </p>
+          <p className="micro">Обезличенные примеры. Без токена и запросов к API.</p>
         </div>
-        <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={big}
-            onChange={(e) => setBig(e.target.checked)}
-          />
-          Большой набор: 360 назначений
-        </label>
-        <button
-          className="secondary full"
-          disabled={busy}
-          onClick={() => void connect(undefined, true)}
-        >
-          Открыть демо
-        </button>
+        {demoControls}
       </section>
       <footer>
         iPhone / Safari · медицинские данные только в памяти

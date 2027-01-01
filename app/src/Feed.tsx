@@ -1,6 +1,6 @@
 import { memo, useMemo, useState, type CSSProperties } from "react";
 import { LABELS, STATUS, REASONS, safeColor, type IndexedChain } from "./model";
-import { buildFeed, type FeedItem } from "./feed";
+import { buildFeed, type FeedItem } from "./feedModel";
 import { clinicalFields } from "./clinical";
 import { formatTime, formatDate, formatStamp } from "./time";
 import { Pager } from "./ui";
@@ -174,7 +174,7 @@ export const Feed = memo(function Feed({
     <div className="feed">
       {!period && (
         <p className="notice">
-          Выберите корректный интервал в настройках. Время открытия приложения
+          {import.meta.env.LOCAL_BUILD ? "Проверьте интервал в меню смены." : "Выберите корректный интервал в настройках."} Время открытия приложения
           не используется как начало смены.
         </p>
       )}

@@ -1,6 +1,6 @@
 import { it, expect } from "vitest";
 import { normalizeChains, indexChains } from "../src/model";
-import { buildFeed, revisionDiagnostics } from "../src/feed";
+import { buildFeed, revisionDiagnostics } from "../src/feedModel";
 import { clinicalFields, workClinicalFields } from "../src/clinical";
 import { rawChains, T } from "./fixtures";
 import { mockData } from "../src/mock";

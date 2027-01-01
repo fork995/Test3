@@ -58,7 +58,7 @@ export function createSessionApi(
   );
   return session;
 }
-function compose(
+export function compose(
   reader: Source,
   transport: ResultTransport,
   dischargeApi: DischargeApi,

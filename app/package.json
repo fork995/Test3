@@ -4,9 +4,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host 0.0.0.0",
+    "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build && node ../tools/check-production.mjs dist",
-    "preview": "vite preview --host 0.0.0.0",
+    "build:stand": "tsc --project stand/tsconfig.json && vite build --config vite.stand.config.ts --configLoader runner && node ../stand/check-isolation.mjs dist-stand",
+    "build:local": "tsc --project local/tsconfig.json && vite build --config vite.local.config.ts --configLoader runner && vite build --config vite.local.config.ts --configLoader runner --mode fixtures && node ../local/check-build.mjs",
+    "start:local": "python -B ../local/server.py",
+    "preview": "vite preview --host 127.0.0.1",
     "test": "vitest run",
     "check": "tsc --noEmit"
   },

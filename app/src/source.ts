@@ -20,6 +20,7 @@ export interface Source {
   discharge?: import("./discharge").Discharger;
   results?: import("./resultWriter").ResultWriter;
   demo: boolean;
+  stand?: boolean;
   branches(signal?: AbortSignal): Promise<Branch[]>;
   patients(
     branch: string,
