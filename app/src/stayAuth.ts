@@ -48,3 +48,16 @@ export function requestStayAuth() {
     new CustomEvent(STAY_READY_EVENT, { detail: { version: 1 } }),
   );
 }
+
+// Correlation marker for an explicit handoff. It is not a credential.
+export function stayLaunchId(): string | null {
+  const id = new URLSearchParams(window.location.search).get("stayLaunch");
+  return id && /^[a-f0-9]{32}$/.test(id) ? id : null;
+}
+
+export function clearStayLaunch() {
+  const url = new URL(window.location.href);
+  if (!url.searchParams.has("stayLaunch")) return;
+  url.searchParams.delete("stayLaunch");
+  window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+}

@@ -268,3 +268,36 @@ it('blocks automatic login after logout and allows an explicit new Stay transfer
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(container.querySelector('.bottom-nav')).not.toBeNull();
 });
+
+
+it("opens an explicit Stay launch with the new account, not the previously saved one", async () => {
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const old = jwt(exp, "test|old"), fresh = jwt(exp, "test|new"), identity = jwt(exp + 300, "test|new");
+  saveSession(old, exp * 1000);
+  const launch = "a".repeat(32);
+  history.replaceState(null, "", `/Test3/?stayLaunch=${launch}`);
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    const h = new Headers(init?.headers);
+    expect(h.get("authorization")).toBe(`Bearer ${fresh}`);
+    if (url.endsWith("/auth/session")) {
+      expect(init?.method).toBe("POST");
+      expect(h.get("x-clevervet-id-token")).toBe(identity);
+      return response(200, { active: true });
+    }
+    expect(url).toBe("https://backend.clevervet.tech/api/branches");
+    return response();
+  });
+  stubWriteFetch(fetcher);
+  await render();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)!).accessToken).toBe(old);
+  const detail = { version: 1, token: fresh, idToken: identity, capturedAt: Date.now(),
+    expiresAt: Date.now() + 180000, manual: true };
+  await act(async () => window.dispatchEvent(new CustomEvent(STAY_TOKEN_EVENT, { detail: { ...detail, launchId: "b".repeat(32) } })));
+  expect(fetcher).not.toHaveBeenCalled();
+  await act(async () => window.dispatchEvent(new CustomEvent(STAY_TOKEN_EVENT, { detail: { ...detail, launchId: launch } })));
+  expect(container.querySelector(".bottom-nav")).not.toBeNull();
+  expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/auth/session"))).toHaveLength(1);
+  expect(JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)!).accessToken).toBe(fresh);
+  expect(location.search).toBe("");
+});

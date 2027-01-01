@@ -1,4 +1,4 @@
-import {
+﻿import {
   useCallback,
   useEffect,
   useRef,
@@ -24,6 +24,8 @@ import {
 } from "./authImport";
 import {
   parseStayAuthTransfer,
+  stayLaunchId,
+  clearStayLaunch,
   requestStayAuth,
   STAY_BRIDGE_READY_EVENT,
   STAY_TOKEN_EVENT,
@@ -66,7 +68,9 @@ export function App() {
   const restoreInitialized = useRef(false);
   const initialRestore = useRef<ReturnType<typeof restoreSession> | null>(null);
   if (!restoreInitialized.current) {
-    initialRestore.current = restoreSession();
+    // An explicit sign-in must not display a previously saved account while waiting.
+    const restored = restoreSession();
+    initialRestore.current = stayLaunchId() ? { ...restored, session: null } : restored;
     restoreInitialized.current = true;
   }
   const [restoreState, setRestoreState] = useState<{
@@ -315,6 +319,7 @@ export function App() {
             if (import.meta.env.LOCAL_BUILD && authOrigin === "stay")
               history.replaceState(history.state, "", "/");
             clearStayLogout();
+            clearStayLaunch();
             window.dispatchEvent(new CustomEvent("clevervet-mobile:test3-stay-connected:v1"));
             clearAuthImportParameter();
             setQuickAuth(false);
@@ -430,6 +435,8 @@ function Connect({
       let savedExpiresAt = expiresAt;
       let persistenceWarning = "";
       if (!demo) {
+        // Clear the previous browser-profile session only after API validation.
+        if (stayLaunchId()) clearSession();
         const persisted = saveSession(token, expiresAt);
         savedExpiresAt = persisted.session.expiresAt;
         if (!persisted.saved)
@@ -494,6 +501,8 @@ function Connect({
     const receive = (event: Event) => {
       if (stayAttempted.current || busyRef.current) return;
       const detail = (event as CustomEvent).detail;
+      const launch = stayLaunchId();
+      if (launch && (detail?.launchId !== launch || detail?.manual !== true)) return;
       if (stayAutoBlocked() && detail?.manual !== true) return;
       const transfer = parseStayAuthTransfer(detail);
       if (!transfer) return;
