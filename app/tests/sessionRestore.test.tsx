@@ -49,6 +49,21 @@ async function render() {
   });
 }
 
+it("hides unavailable local practice links in the published build", async () => {
+  vi.stubEnv("LOCAL_BUILD", "true");
+  vi.stubEnv("PUBLIC_BUILD", "true");
+  await render();
+  expect(container.querySelector('a[href="/demo/"]')).toBeNull();
+  expect(container.textContent).toContain("Примеры Test3");
+});
+
+it("keeps the practice link in the local build", async () => {
+  vi.stubEnv("LOCAL_BUILD", "true");
+  vi.stubEnv("PUBLIC_BUILD", "false");
+  await render();
+  expect(container.querySelector('a[href="/demo/"]')).not.toBeNull();
+});
+
 async function remount() {
   await act(async () => root.unmount());
   root = createRoot(container);

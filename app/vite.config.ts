@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 export default defineConfig({
   base: "./",
-  define: { "import.meta.env.LOCAL_BUILD": "true", "import.meta.env.STAND_BUILD": "false" },
+  define: { "import.meta.env.LOCAL_BUILD": "true", "import.meta.env.STAND_BUILD": "false", "import.meta.env.PUBLIC_BUILD": "true" },
   build: { outDir: "dist-mobile", sourcemap: false, target: "safari15.4" },
   plugins: [{
     name: "mobile-stay-assets",

@@ -13,6 +13,7 @@ export default defineConfig(({ mode }) => {
     define: {
       "import.meta.env.LOCAL_BUILD": "true",
       "import.meta.env.STAND_BUILD": String(fixtures),
+      "import.meta.env.PUBLIC_BUILD": "false",
     },
     build: {
       outDir: here(fixtures ? "./dist-local/demo/" : "./dist-local/"),

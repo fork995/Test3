@@ -562,10 +562,12 @@ function Connect({
         </section>
         {!busy && (
           <section className="demo-card">
-            <div className="practice-links">
-              <a className="secondary full" href="/demo/">Открыть учебное отделение</a>
-              <a href="/demo/?motion=2">Предпросмотр анимации · вариант 2</a>
-            </div>
+            {import.meta.env.PUBLIC_BUILD !== true && import.meta.env.PUBLIC_BUILD !== "true" && (
+              <div className="practice-links">
+                <a className="secondary full" href="/demo/">Открыть учебное отделение</a>
+                <a href="/demo/?motion=2">Предпросмотр анимации · вариант 2</a>
+              </div>
+            )}
             <details className="test3-examples">
               <summary>Примеры Test3</summary>
               <p className="micro">Встроенные примеры без подключения к сети.</p>
