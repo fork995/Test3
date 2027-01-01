@@ -1,0 +1,586 @@
+diff --git a/photo-backend/src/photoMonitor.test.ts b/photo-backend/src/photoMonitor.test.ts
+new file mode 100644
+index 0000000..b900030
+--- /dev/null
++++ b/photo-backend/src/photoMonitor.test.ts
+@@ -0,0 +1,63 @@
++import assert from "node:assert/strict";
++import { randomBytes } from "node:crypto";
++import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { test, type TestContext } from "node:test";
++import { PhotoMonitor, proxyIp, reasonFor } from "./photoMonitor.js";
++
++const scratch = (t: TestContext) => {
++  const dir = mkdtempSync(join(tmpdir(), "photo-monitor-test-"));
++  t.after(() => rmSync(dir, { recursive: true, force: true }));
++  return dir;
++};
++const deny = { kind: "request_denied" as const, route: "session" as const, status: 401, reason: "AUTH_REQUIRED" };
++
++test("monitor rejects arbitrary reasons, requires exact loopback and valid single IP", () => {
++  assert.equal(reasonFor(401, "VERY_SECRET_DATA"), "OTHER_DENIAL");
++  assert.equal(reasonFor(503, "VERY_SECRET_DATA"), "REQUEST_FAILED");
++  assert.equal(reasonFor(503, "SESSION_STORAGE_UNAVAILABLE"), "SESSION_STORAGE_UNAVAILABLE");
++  assert.equal(reasonFor(502, "PATIENT_GET_HTTP_503"), "UPSTREAM_ERROR");
++  const address = (remoteAddress: string, value: string | string[]) =>
++    proxyIp({ socket: { remoteAddress }, headers: { "x-clevervet-monitor-ip": value } });
++  assert.equal(address("192.0.2.1", "198.51.100.1"), null);
++  assert.equal(address("127.0.0.1", "198.51.100.1"), "198.51.100.1");
++  assert.equal(address("::1", "2001:db8::1"), "2001:db8::1");
++  assert.equal(address("127.0.0.1", "1.1.1.1, 2.2.2.2"), null);
++  assert.equal(address("127.0.0.1", ["1.1.1.1"]), null);
++  assert.equal(address("127.0.0.1", "fe80::1%eth0"), null);
++});
++
++test("bounded queue, byte rotation, private files and stale segment eviction", async t => {
++  const dir = scratch(t);
++  const file = join(dir, "events.jsonl");
++  const cap = 2 * 1024 * 1024;
++  writeFileSync(file, Buffer.alloc(cap), { mode: 0o660 });
++  const expired = file + ".12";
++  writeFileSync(expired, "obsolete", { mode: 0o660 });
++  const old = new Date(Date.now() - 15 * 86_400_000);
++  utimesSync(expired, old, old);
++  const monitor = new PhotoMonitor(file, randomBytes(32), Date.now, 60_000);
++  for (let i = 0; i < 10_000; i++) monitor.record(deny);
++  await monitor.close();
++  const names = readdirSync(dir);
++  assert.deepEqual(names.sort(), ["events.jsonl", "events.jsonl.1"]);
++  assert.equal(statSync(file + ".1").size, cap);
++  if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o007, 0);
++  assert.ok(statSync(file).size <= 256 * 1024);
++  const rows = readFileSync(file, "utf8").trim().split("\n");
++  assert.ok(rows.length > 0 && rows.length < 10_000);
++  for (const row of rows) assert.equal(JSON.parse(row).reason, "AUTH_REQUIRED");
++});
++
++test("rejects a symlink rather than following it and leaves target unchanged", { skip: process.platform === "win32" }, async t => {
++  const dir = scratch(t);
++  const target = join(dir, "target");
++  writeFileSync(target, "synthetic-sentinel", { mode: 0o600 });
++  const file = join(dir, "events.jsonl");
++  symlinkSync(target, file);
++  const monitor = new PhotoMonitor(file, randomBytes(32));
++  monitor.record(deny);
++  await monitor.close();
++  assert.equal(readFileSync(target, "utf8"), "synthetic-sentinel");
++});
+diff --git a/photo-backend/src/photoMonitor.ts b/photo-backend/src/photoMonitor.ts
+new file mode 100644
+index 0000000..9e827df
+--- /dev/null
++++ b/photo-backend/src/photoMonitor.ts
+@@ -0,0 +1,206 @@
++import { createHmac } from "node:crypto";
++import { constants } from "node:fs";
++import { lstat, open, rename, unlink } from "node:fs/promises";
++import type { IncomingHttpHeaders } from "node:http";
++import { isIP } from "node:net";
++import { basename, isAbsolute } from "node:path";
++
++export type MonitorRoute = "session" | "photo" | "other";
++export type MonitorKind = "session_registered" | "session_checked" | "session_deleted" | "photo_uploaded"
++  | "request_denied" | "request_error";
++
++const kinds = new Set(["session_registered", "session_checked", "session_deleted", "photo_uploaded", "request_denied", "request_error"]);
++const routes = new Set(["session", "photo", "other"]);
++const reasonCodes = new Set([
++  "AUTH_INVALID", "AUTH_REQUIRED", "AUTH_EXPIRING", "SESSION_REQUIRED", "SESSION_REAUTH_REQUIRED",
++  "SESSION_STALE", "SESSION_STORAGE_UNAVAILABLE", "SESSION_LIMIT", "RATE_LIMIT", "NOT_FOUND",
++  "ORIGIN_DENIED", "PREFLIGHT_DENIED", "METHOD_DENIED", "BODY_NOT_ALLOWED", "PATIENT_DENIED",
++  "PATIENT_CARD_NOT_ACTIVE", "PATIENT_CHANGED", "JPEG_INVALID", "JPEG_REQUIRED", "TOO_LARGE",
++  "REQUEST_ID_REQUIRED", "REQUEST_ID_CONFLICT", "UPLOAD_IN_PROGRESS", "CONFLICT_RISK_NOT_CONFIRMED",
++  "UPLOAD_FAILED", "S3_CREDENTIALS_EXPIRED", "S3_CREDENTIALS_UNAVAILABLE", "S3_SIGNATURE_INVALID",
++  "S3_HEAD_MISMATCH", "S3_PUT_RESULT_UNCERTAIN", "PATIENT_PUT_UNCONFIRMED", "UPSTREAM_ERROR"
++]);
++
++// Never serialize the raw error, response body or request. Only known enums leave this module.
++export function reasonFor(status: number, code: unknown): string | null {
++  if (status < 400) return null;
++  if (typeof code === "string" && reasonCodes.has(code)) return code;
++  if (typeof code === "string" && /^(?:BRANCH_GET|PATIENT_LIST|PATIENT_GET|S3_PUT|S3_HEAD)_HTTP_[1-5][0-9]{2}$/.test(code))
++    return "UPSTREAM_ERROR";
++  return status >= 500 ? "REQUEST_FAILED" : "OTHER_DENIAL";
++}
++
++// Accept this field only from the fixed loopback Caddy reverse_proxy with an explicit
++// header_up overwrite (not a user-controlled X-Forwarded-For chain).
++export function proxyIp(request: { socket: { remoteAddress?: string }; headers: IncomingHttpHeaders }): string | null {
++  if (!["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress ?? "")) return null;
++  const ip = request.headers["x-clevervet-monitor-ip"];
++  return typeof ip === "string" && ip.length <= 45 && !ip.includes("%") && isIP(ip) !== 0 ? ip : null;
++}
++
++type SessionMeta = { createdAt: number; updatedAt: number; usableUntil: number };
++type VerifiedClient = { subject: string; clientId?: string; session?: SessionMeta };
++interface RecordInput {
++  kind: MonitorKind;
++  route: MonitorRoute;
++  status: number;
++  reason?: unknown;
++  ip?: string | null;
++  verified?: VerifiedClient;
++}
++const timestamp = (value: unknown) =>
++  typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null;
++
++const DAY = 86_400_000;
++const maxFileBytes = 2 * 1024 * 1024;
++// Together with the current segment, <32 MiB of journal on disk.
++const backups = 15;
++const maxQueueBytes = 256 * 1024;
++const maxAge = 14 * DAY;
++const day = (t: number) => Math.floor(t / DAY);
++
++const ENOENT = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
++
++export class PhotoMonitor {
++  private queue: string[] = [];
++  private queueBytes = 0;
++  private running?: Promise<void>;
++  private closed = false;
++  private closing?: Promise<void>;
++  private lastPurge = 0;
++  private lastWarning = -Infinity;
++  private timer: NodeJS.Timeout;
++  private readonly key: Buffer;
++
++  constructor(private readonly file: string, key: Buffer,
++    private readonly now = Date.now, flushMs = 1000) {
++    if (!isAbsolute(file) || basename(file) !== "events.jsonl" || key.length !== 32)
++      throw Error("Invalid photo monitoring configuration");
++    // This is a separate 32-byte credential, never a phototoken/encryption key.
++    this.key = Buffer.from(key);
++    this.timer = setInterval(() => { void this.flush(); }, flushMs);
++    this.timer.unref();
++  }
++
++  private alias(domain: string, values: readonly unknown[]): string {
++    return createHmac("sha256", this.key).update("clevervet-monitor-v1\0" + domain + "\0")
++      .update(JSON.stringify(values)).digest("hex").slice(0, 32);
++  }
++
++  record(input: RecordInput) {
++    // All journal helpers are optional; nothing here may change an API result.
++    if (this.closed) return;
++    try {
++      if (!kinds.has(input.kind) || !routes.has(input.route) || !Number.isInteger(input.status) || input.status < 100 || input.status > 599) return;
++      const { verified } = input;
++      const subject = verified?.subject;
++      const valid = typeof subject === "string" && subject.length > 0 && subject.length <= 256;
++      const clientId = valid && typeof verified?.clientId === "string" && verified.clientId.length <= 64
++        ? verified.clientId : undefined;
++      const ip = typeof input.ip === "string" && input.ip.length <= 45 &&
++        !input.ip.includes("%") && isIP(input.ip) !== 0 ? input.ip : null;
++      const row = {
++        v: 1, at: this.now(), kind: input.kind, route: input.route, status: input.status,
++        reason: reasonFor(input.status, input.reason),
++        account: valid ? this.alias("account", [subject]) : null,
++        client: valid ? this.alias("client", [subject, clientId ?? null]) : null,
++        ip, legacy: valid && clientId === undefined,
++        createdAt: valid ? timestamp(verified?.session?.createdAt) : null,
++        updatedAt: valid ? timestamp(verified?.session?.updatedAt) : null,
++        expiresAt: valid ? timestamp(verified?.session?.usableUntil) : null
++      };
++      const line = JSON.stringify(row) + "\n";
++      const size = Buffer.byteLength(line);
++      if (size > 1024 || this.queueBytes + size > maxQueueBytes) {
++        this.warning();
++        return;
++      }
++      this.queue.push(line);
++      this.queueBytes += size;
++    } catch { this.warning(); }
++  }
++
++  private warning() {
++    // Never log a filesystem path, IP, raw exception, credential or request input.
++    if (this.now() - this.lastWarning >= 60_000) {
++      this.lastWarning = this.now();
++      console.warn("Photo monitoring events may be incomplete");
++    }
++  }
++
++  private async info(file: string) {
++    try {
++      const info = await lstat(file);
++      if (!info.isFile() || info.nlink !== 1 || (process.platform !== "win32" && (info.mode & 0o007) !== 0))
++        throw Error("Unsafe monitoring segment");
++      return info;
++    } catch (error) {
++      if (ENOENT(error)) return undefined;
++      throw error;
++    }
++  }
++
++  private async remove(file: string) {
++    if (await this.info(file)) await unlink(file);
++  }
++
++  private async purge(now: number) {
++    for (let i = 0; i <= backups; i++) {
++      const file = i ? `${this.file}.${i}` : this.file;
++      const info = await this.info(file);
++      if (info && now - info.mtimeMs >= maxAge) await unlink(file);
++    }
++    this.lastPurge = now;
++  }
++
++  private async rotate() {
++    await this.remove(`${this.file}.${backups}`);
++    for (let i = backups - 1; i >= 0; i--) {
++      const from = i ? `${this.file}.${i}` : this.file;
++      if (await this.info(from)) await rename(from, `${this.file}.${i + 1}`);
++    }
++  }
++
++  // Bounded batching, one writer, no overlapping disk operations. Lost batches on
++  // IO failure are intentionally not retried indefinitely; the clinical service
++  // remains available and an informational warning is emitted at most once/minute.
++  flush(): Promise<void> {
++    if (this.running) return this.running;
++    const batch = this.queue.join("");
++    this.queue = [];
++    this.queueBytes = 0;
++    this.running = this.write(batch).catch(() => this.warning())
++      .finally(() => { this.running = undefined; });
++    return this.running;
++  }
++
++  private async write(batch: string) {
++    const now = this.now();
++    if (now - this.lastPurge >= 60 * 60 * 1000) await this.purge(now);
++    if (!batch.length) return;
++    const info = await this.info(this.file);
++    if (info && (info.size + Buffer.byteLength(batch) > maxFileBytes || day(info.mtimeMs) !== day(now)))
++      await this.rotate();
++    const flags = constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY |
++      constants.O_NOFOLLOW | constants.O_NONBLOCK;
++    const handle = await open(this.file, flags, 0o660);
++    try {
++      const stat = await handle.stat();
++      if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== "win32" && (stat.mode & 0o007) !== 0) ||
++        stat.size + Buffer.byteLength(batch) > maxFileBytes) throw Error("Unsafe monitoring file");
++      await handle.writeFile(batch);
++    } finally { await handle.close(); }
++  }
++
++  close(): Promise<void> {
++    if (this.closing) return this.closing;
++    this.closed = true;
++    clearInterval(this.timer);
++    this.closing = (async () => {
++      await this.running;
++      await this.flush();
++      this.key.fill(0);
++    })();
++    return this.closing;
++  }
++}
+diff --git a/photo-backend/src/photoSessions.ts b/photo-backend/src/photoSessions.ts
+index b3ea43b..23f00ae 100644
+--- a/photo-backend/src/photoSessions.ts
++++ b/photo-backend/src/photoSessions.ts
+@@ -110,10 +110,12 @@ export class PhotoSessions {
+   }
+ 
+   remove(subject: string, accessToken: string, clientId?: string) {
+-    if (!this.get(subject, accessToken, clientId)) return;
++    const removed = this.get(subject, accessToken, clientId);
++    if (!removed) return;
+     const updated = new Map(this.rows);
+     updated.delete(sessionKey(subject, clientId));
+     this.save(updated);
++    return removed;
+   }
+ 
+   prune() {
+diff --git a/photo-backend/src/publicServer.test.ts b/photo-backend/src/publicServer.test.ts
+index 4e30e9c..8380c5b 100644
+--- a/photo-backend/src/publicServer.test.ts
++++ b/photo-backend/src/publicServer.test.ts
+@@ -5,13 +5,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+ import { request } from "node:http";
+ import type { AddressInfo } from "node:net";
+ import { tmpdir } from "node:os";
+-import { join } from "node:path";
++import { dirname, join } from "node:path";
+ import { test, type TestContext } from "node:test";
+ import { generateKeyPair, SignJWT } from "jose";
+ import sharp from "sharp";
+ import { createScopedUploadPorts, UploadError, type UploadPorts } from "./adminPhoto.js";
+ import { audience, issuer, originalClientId } from "./oidcSession.js";
+ import { PhotoSessions, sessionLifetime } from "./photoSessions.js";
++import { PhotoMonitor } from "./photoMonitor.js";
+ import { allowAppOriginFromConfig, createPublicServer, parseLegacyGrants, parsePhotoPolicy, verifyPhotoAccess, verifyPhotoIdentity } from "./publicServer.js";
+ 
+ const location = { branchId: randomUUID(), departmentId: randomUUID() };
+@@ -41,7 +42,7 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
+   policy = [rule], upstreamPatientId = patientId, patientLocation = location, locationBeforePut = undefined as typeof location | undefined,
+   patientIdBeforePut = undefined as string | undefined, listStatus = 200, invalidList = false,
+   sessions = undefined as PhotoSessions | undefined, legacy = false, authorizations = [headers.authorization],
+-  storageError = undefined as Error | undefined, allowAppOrigin = false } = {}) {
++  storageError = undefined as Error | undefined, allowAppOrigin = false, monitor = undefined as PhotoMonitor | undefined } = {}) {
+   const calls: string[] = [];
+   const upstreamAuthorizations: (string | null)[] = [];
+   const locationsQueried: string[] = [];
+@@ -105,7 +106,7 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
+       return { status: 200, ms: 1, size };
+     },
+   };
+-  const server = createPublicServer({ policy: enabled && !legacy ? policy : [], sessions, allowAppOrigin,
++  const server = createPublicServer({ policy: enabled && !legacy ? policy : [], sessions, allowAppOrigin, monitor,
+     ...(legacy ? { legacyGrants: parseLegacyGrants(JSON.stringify([{ ...rule, patientId }])) } : {}),
+     ports: locations => ({ ...createScopedUploadPorts(locations, cleverVet), ...storage }),
+     fixedPorts: () => ({ ...createScopedUploadPorts([location], cleverVet), ...storage }),
+@@ -603,3 +604,74 @@ test("new app origin requires exact opt-in and allows only the two fixed origins
+   assert.equal(denial.status, 403);
+   assert.equal(denial.headers.get("access-control-allow-origin"), null);
+ });
++
++test("monitor observes only verified aliases and safe reasons without changing session/photo responses", async t => {
++  const { file, key } = sessionFile(t);
++  const eventFile = join(dirname(file), "events.jsonl");
++  const monitor = new PhotoMonitor(eventFile, randomBytes(32));
++  const { base, post, calls } = await setup(t, { sessions: new PhotoSessions(file, key), monitor });
++  const a = randomUUID(), b = randomUUID();
++  const idToken = headers["x-clevervet-id-token"];
++  const first = await authCall(base, "POST", idToken, headers.authorization, a);
++  assert.equal(first.status, 200);
++  const status = await first.json();
++  assert.equal((await authCall(base, "POST", idToken, headers.authorization, b)).status, 200);
++  assert.equal((await authCall(base, "GET", undefined, headers.authorization, a)).status, 200);
++  assert.equal((await authCall(base, "GET", undefined, "Bearer bad.bad.bad", a)).status, 401);
++  const requestHeaders = new Headers(headers);
++  requestHeaders.delete("x-clevervet-id-token");
++  requestHeaders.set("x-clevervet-session-id", a);
++  requestHeaders.set("x-clevervet-monitor-ip", "192.0.2.7");
++  requestHeaders.set("x-arbitrary-secret", "NO_LOG_MARKER");
++  assert.equal((await post(requestHeaders)).status, 200);
++  assert.equal((await post(requestHeaders)).status, 200); // cached response, no second photo_uploaded
++  assert.equal(calls.filter(call => call === "S3 PUT").length, 1);
++  const wrong = `Bearer ${await jwt(audience, { expires: "12m" })}`;
++  assert.equal((await authCall(base, "DELETE", undefined, wrong, a)).status, 204);
++  assert.equal((await authCall(base, "DELETE", undefined, headers.authorization, a)).status, 204);
++  assert.equal((await authCall(base, "GET", undefined, headers.authorization, b)).status, 200);
++  assert.equal((await fetch(base + "/NO_LOG_MARKER?secret=NO_LOG_MARKER")).status, 404);
++  assert.equal((await fetch(base + "/api/auth/session", { headers: { origin: "https://NO_LOG_MARKER.invalid" } })).status, 403);
++  await monitor.close();
++  const content = readFileSync(eventFile, "utf8");
++  for (const secret of [rule.subject, a, b, patientId, idToken, headers.authorization.slice(7), wrong.slice(7),
++    "bad.bad.bad", "synthetic-secret", "synthetic-access", "NO_LOG_MARKER", headers["x-request-id"]]) {
++    assert.equal(content.includes(secret), false);
++  }
++  const rows = content.trim().split("\n").map(line => JSON.parse(line));
++  assert.deepEqual(rows.map(row => row.kind), ["session_registered", "session_registered", "session_checked",
++    "request_denied", "photo_uploaded", "session_deleted", "session_checked", "request_denied", "request_denied"]);
++  const [one, two, check, denied, upload, deleted, checkB] = rows;
++  assert.match(one.client, /^[0-9a-f]{32}$/);
++  assert.match(one.account, /^[0-9a-f]{32}$/);
++  assert.notEqual(one.client, two.client);
++  assert.equal(one.account, two.account);
++  assert.notEqual(one.client, one.account);
++  assert.equal(one.client, check.client);
++  assert.equal(deleted.client, one.client);
++  assert.equal(checkB.client, two.client);
++  assert.equal(one.expiresAt, status.usableUntil);
++  assert.equal(denied.account, null);
++  assert.equal(denied.client, null);
++  assert.equal(denied.reason, "AUTH_INVALID");
++  assert.equal(upload.client, one.client);
++  assert.equal(upload.ip, "192.0.2.7");
++  assert.equal(rows.at(-2).route, "other");
++  assert.equal(rows.at(-2).reason, "NOT_FOUND");
++  assert.equal(rows.at(-1).reason, "ORIGIN_DENIED");
++  for (const row of rows) assert.deepEqual(Object.keys(row).sort(), [
++    "v", "at", "kind", "route", "status", "reason", "client", "account", "ip", "legacy",
++    "createdAt", "updatedAt", "expiresAt"
++  ].sort());
++});
++
++test("inaccessible monitor does not fail authentication, health, or existing policies", async t => {
++  const { file, key } = sessionFile(t);
++  const monitor = new PhotoMonitor(join(dirname(file), "missing", "events.jsonl"), randomBytes(32));
++  const { base } = await setup(t, { sessions: new PhotoSessions(file, key), monitor });
++  assert.equal((await authCall(base, "POST", headers["x-clevervet-id-token"])).status, 200);
++  await monitor.flush(); // optional IO fails; no throw or auth changes
++  assert.equal((await authCall(base, "GET")).status, 200);
++  assert.equal((await fetch(base + "/api/health")).status, 200);
++  await monitor.close();
++});
+diff --git a/photo-backend/src/publicServer.ts b/photo-backend/src/publicServer.ts
+index d76314e..2ba3aaf 100644
+--- a/photo-backend/src/publicServer.ts
++++ b/photo-backend/src/publicServer.ts
+@@ -10,6 +10,7 @@ import { storageCredentials, storageExpiration, verifyToken } from "./auth.js";
+ import { audience, issuer, jwksUrl, originalClientId } from "./oidcSession.js";
+ import type { PatientLocation } from "./patientApi.js";
+ import { isClientSessionId, isPhotoToken, PhotoSessions, photoReauthMargin, sessionLifetime, sessionStatus } from "./photoSessions.js";
++import { PhotoMonitor, proxyIp, type MonitorKind, type MonitorRoute } from "./photoMonitor.js";
+ 
+ const origin = "https://fork995.github.io";
+ const appOrigin = "https://app.vetbackend.space";
+@@ -152,13 +153,14 @@ interface Options {
+   allowAppOrigin?: boolean;
+   legacyGrants?: readonly LegacyGrant[];
+   sessions?: PhotoSessions;
++  monitor?: PhotoMonitor;
+   verify?: typeof verifyPhotoIdentity;
+   verifyAccess?: typeof verifyPhotoAccess;
+   ports?: (locations: readonly PatientLocation[]) => UploadPorts;
+   fixedPorts?: typeof createUploadPorts;
+ }
+ 
+-export function createPublicServer({ policy, allowAppOrigin = false, legacyGrants = [], sessions, verify = verifyPhotoIdentity,
++export function createPublicServer({ policy, allowAppOrigin = false, legacyGrants = [], sessions, monitor, verify = verifyPhotoIdentity,
+   verifyAccess = verifyPhotoAccess, ports = createScopedUploadPorts, fixedPorts = createUploadPorts }: Options) {
+   if (policy.length && legacyGrants.length) throw Error("Ambiguous photo access configuration");
+   const scopesBySubject = new Map<string, PatientLocation[]>();
+@@ -199,26 +201,38 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
+     maxHeaderSize: 24 * 1024 }, async (request, response) => {
+     if (request.method === "GET" && request.url === "/api/health") return reply(response, 200, { status: "ok" });
+     const authRoute = request.url === sessionPath;
++    const route: MonitorRoute = authRoute ? "session" : request.url === photoPath ? "photo" : "other";
++    const ip = monitor ? proxyIp(request) : null;
++    type Verified = { subject: string; clientId?: string; session?: ReturnType<typeof sessionStatus> };
++    const observed = (kind: MonitorKind, status: number, verified?: Verified, reason?: unknown) => {
++      // Monitor failure, including a bad sink, must never change this response.
++      try { monitor?.record({ kind, route, status, ip, verified, reason }); } catch { /* optional telemetry */ }
++    };
++    const respond = (status: number, data?: object) => {
++      if (status >= 400) observed(status >= 500 ? "request_error" : "request_denied", status, undefined,
++        (data as { error?: unknown } | undefined)?.error);
++      return reply(response, status, data);
++    };
+     if (!(scopesBySubject.size || grantsBySubject.size) ||
+-      (authRoute ? !sessions : request.url !== photoPath)) return reply(response, 404, { error: "NOT_FOUND" });
++      (authRoute ? !sessions : request.url !== photoPath)) return respond(404, { error: "NOT_FOUND" });
+     const methods = authRoute ? ["POST", "GET", "DELETE"] : ["POST"];
+     response.setHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
+     const incomingOrigin = request.headers.origin;
+     const originAllowed = incomingOrigin === origin || (allowAppOrigin && incomingOrigin === appOrigin);
+-    if (incomingOrigin !== undefined && !originAllowed) return reply(response, 403, { error: "ORIGIN_DENIED" });
++    if (incomingOrigin !== undefined && !originAllowed) return respond(403, { error: "ORIGIN_DENIED" });
+     if (originAllowed) response.setHeader("Access-Control-Allow-Origin", incomingOrigin!);
+     if (request.method === "OPTIONS") {
+       const requested = String(request.headers["access-control-request-headers"] ?? "").toLowerCase().split(",");
+       if (!originAllowed || !methods.includes(request.headers["access-control-request-method"] ?? "") ||
+         requested.some(header => authRoute
+           ? !["authorization", "x-clevervet-id-token", "x-clevervet-session-id"].includes(header.trim()) : !corsHeaders.has(header.trim())))
+-        return reply(response, 403, { error: "PREFLIGHT_DENIED" });
++        return respond(403, { error: "PREFLIGHT_DENIED" });
+       response.setHeader("Access-Control-Allow-Methods", methods.join(", "));
+       response.setHeader("Access-Control-Allow-Headers", authRoute ? "Authorization, X-CleverVet-ID-Token, X-CleverVet-Session-ID" : allowedHeaders.join(", "));
+       response.setHeader("Access-Control-Max-Age", "600");
+-      return reply(response, 204);
++      return respond(204);
+     }
+-    if (!methods.includes(request.method ?? "")) return reply(response, 405, { error: "METHOD_DENIED" });
++    if (!methods.includes(request.method ?? "")) return respond(405, { error: "METHOD_DENIED" });
+     const now = Date.now();
+     if (now - windowStart >= 60_000) {
+       windowStart = now;
+@@ -227,7 +241,7 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
+     }
+     if (++requests > 60 || active >= 2) {
+       response.setHeader("Retry-After", "60");
+-      return reply(response, 429, { error: "RATE_LIMIT" });
++      return respond(429, { error: "RATE_LIMIT" });
+     }
+     const accessToken = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1];
+     const presentedId = request.headers["x-clevervet-id-token"];
+@@ -236,7 +250,7 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
+       (clientId !== undefined && !authRoute && (presentedId !== undefined || !sessions)) ||
+       !isPhotoToken(accessToken) || (presentedId !== undefined && !isPhotoToken(presentedId)) ||
+       (request.method === "POST" && (authRoute || !sessions) && presentedId === undefined))
+-      return reply(response, 401, { error: "AUTH_REQUIRED" });
++      return respond(401, { error: "AUTH_REQUIRED" });
+     active++;
+     try {
+       if (authRoute && sessions) {
+@@ -250,18 +264,23 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
+           const storage = photoStorage(identity.storage);
+           const row = sessions.register({ subject: identity.subject, clientId, accessToken, idToken: presentedId,
+             accessExpiresAt: identity.accessExpiresAt, idExpiresAt: identity.idExpiresAt, storageExpiresAt: storage.expiresAt });
+-          return reply(response, 200, sessionStatus(row));
++          const status = sessionStatus(row);
++          observed("session_registered", 200, { subject: identity.subject, clientId, session: status });
++          return respond(200, status);
+         }
+         const subject = await accessSubject(accessToken);
+         if (request.method === "DELETE") {
+-          sessions.remove(subject, accessToken, clientId);
+-          return reply(response, 204);
++          const removed = sessions.remove(subject, accessToken, clientId);
++          if (removed) observed("session_deleted", 204, { subject, clientId, session: sessionStatus(removed) });
++          return respond(204);
+         }
+         const row = storedSession(subject, accessToken, clientId);
+         const identity = await verifyPair(accessToken, row.idToken);
+         photoStorage(identity.storage);
+         if (storedSession(subject, accessToken, clientId) !== row) throw new UploadError("SESSION_REQUIRED", 401);
+-        return reply(response, 200, sessionStatus(row));
++        const status = sessionStatus(row);
++        observed("session_checked", 200, { subject, clientId, session: status });
++        return respond(200, status);
+       }
+       const row = presentedId === undefined ? storedSession(await accessSubject(accessToken), accessToken, clientId) : undefined;
+       const { subject, storage, expiresAt: tokenExpiry } = await verifyPair(accessToken, row?.idToken ?? presentedId as string);
+@@ -297,7 +316,7 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
+       const previous = results.get(key);
+       if (previous) {
+         if (previous.bytes !== bytes) throw new UploadError("REQUEST_ID_CONFLICT", 409);
+-        return reply(response, previous.outcome.status, previous.outcome.body);
++        return respond(previous.outcome.status, previous.outcome.body);
+       }
+       if (patientsInFlight.has(id)) throw new UploadError("UPLOAD_IN_PROGRESS", 409);
+       patientsInFlight.add(id);
+@@ -310,6 +329,7 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
+           });
+         const result = await upload.upload(id, jpeg, true);
+         outcome = { status: 200, body: { confirmed: result.confirmed, photo: result.photo } };
++        observed("photo_uploaded", 200, { subject, clientId, session: row ? sessionStatus(row) : undefined });
+       } catch (error) {
+         if (error instanceof UploadError && error.code.startsWith("S3_")) {
+           const codes = storageFailureCodes(error);
+@@ -320,15 +340,16 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
+           : { status: 502, body: { error: "UPLOAD_FAILED" } };
+       } finally { patientsInFlight.delete(id); }
+       results.set(key, { bytes, at: Date.now(), outcome });
+-      return reply(response, outcome.status, outcome.body);
++      return respond(outcome.status, outcome.body);
+     } catch (error) {
+       if (!response.destroyed) {
+         if (!request.complete) response.setHeader("Connection", "close");
+-        if (error instanceof UploadError) return reply(response, error.status, { error: error.code });
+-        return reply(response, 502, { error: "UPLOAD_FAILED" });
++        if (error instanceof UploadError) return respond(error.status, { error: error.code });
++        return respond(502, { error: "UPLOAD_FAILED" });
+       }
+     } finally { active--; }
+   });
++  if (monitor) server.once("close", () => { void monitor.close(); });
+   server.keepAliveTimeout = 5000;
+   server.maxRequestsPerSocket = 100;
+   if (sessions) {
+@@ -367,7 +388,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+   }
+   sharp.cache(false);
+   sharp.concurrency(1);
+-  const server = createPublicServer({ policy, legacyGrants, sessions,
++  let monitor: PhotoMonitor | undefined;
++  if (process.env.PHOTO_MONITOR_FILE) {
++    try {
++      const credentials = process.env.CREDENTIALS_DIRECTORY;
++      if (!credentials) throw Error();
++      const key = readFileSync(join(credentials, "photo-monitor-key"));
++      try { monitor = new PhotoMonitor(process.env.PHOTO_MONITOR_FILE, key); }
++      finally { key.fill(0); }
++    } catch { console.warn("Photo monitoring is disabled: export configuration unavailable"); }
++  }
++  const server = createPublicServer({ policy, legacyGrants, sessions, monitor,
+     allowAppOrigin: allowAppOriginFromConfig(process.env.PHOTO_ALLOW_APP_ORIGIN) });
+   server.listen(port, "127.0.0.1");
+   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => server.close());

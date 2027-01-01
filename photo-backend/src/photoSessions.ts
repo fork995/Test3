@@ -110,10 +110,12 @@ export class PhotoSessions {
   }
 
   remove(subject: string, accessToken: string, clientId?: string) {
-    if (!this.get(subject, accessToken, clientId)) return;
+    const removed = this.get(subject, accessToken, clientId);
+    if (!removed) return;
     const updated = new Map(this.rows);
     updated.delete(sessionKey(subject, clientId));
     this.save(updated);
+    return removed;
   }
 
   prune() {

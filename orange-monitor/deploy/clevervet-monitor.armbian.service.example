@@ -1,0 +1,47 @@
+# EXAMPLE: verify actual Node path, free port, release path, group and NIC before installing.
+[Unit]
+Description=CleverVet Orange read-only monitoring admin
+After=network.target
+
+[Service]
+Type=simple
+User=clevervet-monitor
+Group=clevervet-monitor
+SupplementaryGroups=clevervet-monitor-read
+WorkingDirectory=/opt/clevervet-monitor/current
+Environment=ADMIN_PORT=8799
+Environment=ADMIN_CADDY_LOG=/var/log/clevervet-monitor/caddy/access.json
+Environment=ADMIN_EVENT_LOG=/var/log/clevervet-monitor/backend/events.jsonl
+EnvironmentFile=-/etc/clevervet-monitor/monitor.env
+LoadCredential=admin-credential:/etc/clevervet-monitor/admin-credential.json
+Environment=ADMIN_CREDENTIAL_FILE=/run/credentials/clevervet-monitor.service/admin-credential
+ExecStart=/opt/clevervet-photo/bin/node /opt/clevervet-monitor/current/server/server.mjs
+Restart=on-failure
+RestartSec=3s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+ReadOnlyPaths=/var/log/clevervet-monitor
+InaccessiblePaths=-/etc/clevervet-photo -/var/lib/clevervet-photo-sessions -/var/lib/private/clevervet-photo-sessions
+CapabilityBoundingSet=
+AmbientCapabilities=
+TasksMax=32
+MemoryMax=512M
+Nice=5
+StandardOutput=journal
+StandardError=journal
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=20
+
+[Install]
+WantedBy=multi-user.target

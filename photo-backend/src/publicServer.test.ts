@@ -5,13 +5,14 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { generateKeyPair, SignJWT } from "jose";
 import sharp from "sharp";
 import { createScopedUploadPorts, UploadError, type UploadPorts } from "./adminPhoto.js";
 import { audience, issuer, originalClientId } from "./oidcSession.js";
 import { PhotoSessions, sessionLifetime } from "./photoSessions.js";
+import { PhotoMonitor } from "./photoMonitor.js";
 import { allowAppOriginFromConfig, createPublicServer, parseLegacyGrants, parsePhotoPolicy, verifyPhotoAccess, verifyPhotoIdentity } from "./publicServer.js";
 
 const location = { branchId: randomUUID(), departmentId: randomUUID() };
@@ -41,7 +42,7 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
   policy = [rule], upstreamPatientId = patientId, patientLocation = location, locationBeforePut = undefined as typeof location | undefined,
   patientIdBeforePut = undefined as string | undefined, listStatus = 200, invalidList = false,
   sessions = undefined as PhotoSessions | undefined, legacy = false, authorizations = [headers.authorization],
-  storageError = undefined as Error | undefined, allowAppOrigin = false } = {}) {
+  storageError = undefined as Error | undefined, allowAppOrigin = false, monitor = undefined as PhotoMonitor | undefined } = {}) {
   const calls: string[] = [];
   const upstreamAuthorizations: (string | null)[] = [];
   const locationsQueried: string[] = [];
@@ -105,7 +106,7 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
       return { status: 200, ms: 1, size };
     },
   };
-  const server = createPublicServer({ policy: enabled && !legacy ? policy : [], sessions, allowAppOrigin,
+  const server = createPublicServer({ policy: enabled && !legacy ? policy : [], sessions, allowAppOrigin, monitor,
     ...(legacy ? { legacyGrants: parseLegacyGrants(JSON.stringify([{ ...rule, patientId }])) } : {}),
     ports: locations => ({ ...createScopedUploadPorts(locations, cleverVet), ...storage }),
     fixedPorts: () => ({ ...createScopedUploadPorts([location], cleverVet), ...storage }),
@@ -602,4 +603,75 @@ test("new app origin requires exact opt-in and allows only the two fixed origins
   const denial = await fetch(defaultServer.base + "/api/auth/session", { headers: { origin: app } });
   assert.equal(denial.status, 403);
   assert.equal(denial.headers.get("access-control-allow-origin"), null);
+});
+
+test("monitor observes only verified aliases and safe reasons without changing session/photo responses", async t => {
+  const { file, key } = sessionFile(t);
+  const eventFile = join(dirname(file), "events.jsonl");
+  const monitor = new PhotoMonitor(eventFile, randomBytes(32));
+  const { base, post, calls } = await setup(t, { sessions: new PhotoSessions(file, key), monitor });
+  const a = randomUUID(), b = randomUUID();
+  const idToken = headers["x-clevervet-id-token"];
+  const first = await authCall(base, "POST", idToken, headers.authorization, a);
+  assert.equal(first.status, 200);
+  const status = await first.json();
+  assert.equal((await authCall(base, "POST", idToken, headers.authorization, b)).status, 200);
+  assert.equal((await authCall(base, "GET", undefined, headers.authorization, a)).status, 200);
+  assert.equal((await authCall(base, "GET", undefined, "Bearer bad.bad.bad", a)).status, 401);
+  const requestHeaders = new Headers(headers);
+  requestHeaders.delete("x-clevervet-id-token");
+  requestHeaders.set("x-clevervet-session-id", a);
+  requestHeaders.set("x-clevervet-monitor-ip", "192.0.2.7");
+  requestHeaders.set("x-arbitrary-secret", "NO_LOG_MARKER");
+  assert.equal((await post(requestHeaders)).status, 200);
+  assert.equal((await post(requestHeaders)).status, 200); // cached response, no second photo_uploaded
+  assert.equal(calls.filter(call => call === "S3 PUT").length, 1);
+  const wrong = `Bearer ${await jwt(audience, { expires: "12m" })}`;
+  assert.equal((await authCall(base, "DELETE", undefined, wrong, a)).status, 204);
+  assert.equal((await authCall(base, "DELETE", undefined, headers.authorization, a)).status, 204);
+  assert.equal((await authCall(base, "GET", undefined, headers.authorization, b)).status, 200);
+  assert.equal((await fetch(base + "/NO_LOG_MARKER?secret=NO_LOG_MARKER")).status, 404);
+  assert.equal((await fetch(base + "/api/auth/session", { headers: { origin: "https://NO_LOG_MARKER.invalid" } })).status, 403);
+  await monitor.close();
+  const content = readFileSync(eventFile, "utf8");
+  for (const secret of [rule.subject, a, b, patientId, idToken, headers.authorization.slice(7), wrong.slice(7),
+    "bad.bad.bad", "synthetic-secret", "synthetic-access", "NO_LOG_MARKER", headers["x-request-id"]]) {
+    assert.equal(content.includes(secret), false);
+  }
+  const rows = content.trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(rows.map(row => row.kind), ["session_registered", "session_registered", "session_checked",
+    "request_denied", "photo_uploaded", "session_deleted", "session_checked", "request_denied", "request_denied"]);
+  const [one, two, check, denied, upload, deleted, checkB] = rows;
+  assert.match(one.client, /^[0-9a-f]{32}$/);
+  assert.match(one.account, /^[0-9a-f]{32}$/);
+  assert.notEqual(one.client, two.client);
+  assert.equal(one.account, two.account);
+  assert.notEqual(one.client, one.account);
+  assert.equal(one.client, check.client);
+  assert.equal(deleted.client, one.client);
+  assert.equal(checkB.client, two.client);
+  assert.equal(one.expiresAt, status.usableUntil);
+  assert.equal(denied.account, null);
+  assert.equal(denied.client, null);
+  assert.equal(denied.reason, "AUTH_INVALID");
+  assert.equal(upload.client, one.client);
+  assert.equal(upload.ip, "192.0.2.7");
+  assert.equal(rows.at(-2).route, "other");
+  assert.equal(rows.at(-2).reason, "NOT_FOUND");
+  assert.equal(rows.at(-1).reason, "ORIGIN_DENIED");
+  for (const row of rows) assert.deepEqual(Object.keys(row).sort(), [
+    "v", "at", "kind", "route", "status", "reason", "client", "account", "ip", "legacy",
+    "createdAt", "updatedAt", "expiresAt"
+  ].sort());
+});
+
+test("inaccessible monitor does not fail authentication, health, or existing policies", async t => {
+  const { file, key } = sessionFile(t);
+  const monitor = new PhotoMonitor(join(dirname(file), "missing", "events.jsonl"), randomBytes(32));
+  const { base } = await setup(t, { sessions: new PhotoSessions(file, key), monitor });
+  assert.equal((await authCall(base, "POST", headers["x-clevervet-id-token"])).status, 200);
+  await monitor.flush(); // optional IO fails; no throw or auth changes
+  assert.equal((await authCall(base, "GET")).status, 200);
+  assert.equal((await fetch(base + "/api/health")).status, 200);
+  await monitor.close();
 });

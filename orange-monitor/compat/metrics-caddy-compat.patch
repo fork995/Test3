@@ -1,0 +1,56 @@
+--- a/server/metrics.mjs
++++ b/server/metrics.mjs
+@@ -34,7 +34,8 @@
+   const at=Math.floor(x.ts*1000), host=typeof x.request.host==='string'?x.request.host.toLowerCase().replace(/:443$/,''):null;
+   if(!validTime(at)||!HOSTS.includes(host))return null;
+   const ip=safeIP(x.request.remote_ip),bytesIn=safeSize(x.bytes_read),bytesOut=safeSize(x.size);
+-  if(!ip||bytesIn===null||bytesOut===null)return null;
++  // Caddy 2.6.2 omits bytes_read. Keep the request, but never invent inbound bytes.
++  if(!ip||bytesOut===null||(Object.hasOwn(x,'bytes_read')&&bytesIn===null))return null;
+   return {at,host,ip,route:routeOf(x.route),status:x.status,bytesIn,bytesOut};
+ }
+ export function parseEvent(line){
+@@ -146,7 +147,7 @@
+ }
+ 
+ const emptyCounts=()=>({requests:0,denied:0,errors:0,bytesIn:0,bytesOut:0});
+-function addCounts(out,r){out.requests++;if(deny(r.status))out.denied++;if(error(r.status))out.errors++;out.bytesIn+=r.bytesIn;out.bytesOut+=r.bytesOut;}
++function addCounts(out,r){out.requests++;if(deny(r.status))out.denied++;if(error(r.status))out.errors++;out.bytesIn=out.bytesIn===null||r.bytesIn===null?null:out.bytesIn+r.bytesIn;out.bytesOut+=r.bytesOut;}
+ function boundedEntries(map,key,seed,max=5000){
+   if(map.has(key))return map.get(key);
+   if(map.size>=max)return null;
+@@ -209,8 +210,11 @@
+   const backendRefusals=selectedEvents.filter(e=>e.kind==='request_denied'||e.kind==='request_error')
+     .map(e=>({at:e.at,source:'backend',ip:e.ip,route:e.route,status:e.status,reason:e.reason}));
+   const denials=[...caddyRefusals,...backendRefusals].sort((a,b)=>b.at-a.at).slice(0,200);
++  const inboundUnknown=selectedTraffic.some(r=>r.bytesIn===null);
++  if(inboundUnknown)for(const bucket of series)if(!bucket.requests)bucket.bytesIn=null;
+   const note=[
+     'Трафик: только запросы Caddy к нашим двум доменам. Размеры HTTP-тел, не сетевые пакеты.',
++    inboundUnknown?'Входящий HTTP: часть записей Caddy не содержит bytes_read. Неизвестный объём обозначен прочерком, а не нулём.':null,
+     'Клиенты: подтверждённые обращения за доступный период (до 14 дней); активна сессия, не обязательно устройство онлайн.',
+     'Отказы backend — детализация; счётчики HTTP взяты только из Caddy, дубли не суммируются.',
+     !traffic.available?'Журнал Caddy недоступен.':traffic.partial?'Журнал Caddy прочитан частично (лимит или ротация).':null,
+--- a/server/metrics.test.mjs
++++ b/server/metrics.test.mjs
+@@ -100,3 +100,20 @@
+     assert.equal(make(await readRotated(current,parseEvent,{now})).summary.activeClients,0);
+   }finally{await rm(dir,{recursive:true,force:true});}
+ });
++
++test('Caddy 2.6.2 records retain status/IP/outbound; mixed ingress is unknown, not zero',()=>{
++  const legacy=extra=>{const x=JSON.parse(traffic(1000,extra));delete x.bytes_read;return JSON.stringify(x);};
++  assert.equal(parseTraffic(legacy({})).bytesIn,null);
++  assert.equal(parseTraffic(traffic(1000,{bytes_read:'not-a-number'})),null);
++  const old=legacy({status:403,size:20});
++  const o=overview([old,traffic(2000)],[]);
++  assert.equal(o.summary.requests,2);
++  assert.equal(o.summary.denied,1);
++  assert.equal(o.summary.bytesOut,110);
++  assert.equal(o.summary.bytesIn,null);
++  assert.equal(o.ips[0].bytesIn,null);
++  assert.equal(o.hosts.find(h=>h.requests).bytesIn,null);
++  assert(o.series.every(b=>b.bytesIn===null));
++  assert(o.coverage.note.includes('bytes_read'));
++  assert.equal(overview([traffic()],[]).summary.bytesIn,2);
++});

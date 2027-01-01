@@ -1,0 +1,16 @@
+# Merge this virtual host into the existing, locally verified Caddy configuration.
+# Do not replace the real Caddyfile, do not add another listener, do not add
+# access logging here. The old vetbackend.space/install/ route is unchanged.
+install.vetbackend.space {
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options nosniff
+        -Server
+    }
+    reverse_proxy 127.0.0.1:8799 {
+        transport http {
+            dial_timeout 2s
+            response_header_timeout 15s
+        }
+    }
+}

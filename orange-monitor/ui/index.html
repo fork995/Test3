@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <meta name="robots" content="noindex,nofollow">
+  <title>CleverVet · Мониторинг</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">К содержимому</a>
+  <div id="startup" class="startup" role="status">
+    <div class="brand-mark" aria-hidden="true">CV</div><p>Проверяем доступ к мониторингу…</p>
+  </div>
+  <main id="auth" class="auth" hidden>
+    <div class="auth-shell">
+      <div class="auth-brand"><div class="brand-mark" aria-hidden="true">CV</div><div><strong>CleverVet</strong><small>Панель мониторинга</small></div></div>
+      <h1>Вход в мониторинг</h1>
+      <p class="muted">Введите пароль администратора. Используйте длинный уникальный пароль.</p>
+      <form id="loginForm" autocomplete="on">
+        <label for="password">Пароль</label>
+        <input id="password" type="password" name="password" autocomplete="current-password" maxlength="256" required>
+        <div id="loginError" class="form-error" role="alert" hidden></div>
+        <button id="loginSubmit" class="button primary wide" type="submit">Войти</button>
+      </form>
+      <p class="auth-note">Данные клиники и токены в этой панели недоступны.</p>
+    </div>
+  </main>
+
+  <div id="dashboard" class="layout" hidden>
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark" aria-hidden="true">CV</div><div class="brand-title"><strong>CleverVet</strong><small>МОНИТОРИНГ</small></div></div>
+      <div class="nav-caption">ИНФРАСТРУКТУРА</div>
+      <nav id="navigation" class="navigation" aria-label="Разделы мониторинга">
+        <button type="button" class="nav-button" data-section="overview" aria-current="page"><span class="nav-index">01</span>Обзор</button>
+        <button type="button" class="nav-button" data-section="clients"><span class="nav-index">02</span>Клиенты</button>
+        <button type="button" class="nav-button" data-section="traffic"><span class="nav-index">03</span>Трафик</button>
+        <button type="button" class="nav-button" data-section="denials"><span class="nav-index">04</span>Отказы</button>
+        <button type="button" class="nav-button" data-section="system"><span class="nav-index">05</span>Orange Pi</button>
+        <button type="button" class="nav-button" data-section="events"><span class="nav-index">06</span>События</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="scope-label">КОНТУР НАБЛЮДЕНИЯ</div>
+        <p>Только наше приложение,<br>бэкенд и Orange Pi.</p>
+        <div class="mode-label"><span class="status-dot neutral"></span>Только просмотр</div>
+        <button type="button" id="logout" class="button logout">Выйти</button>
+      </div>
+    </aside>
+    <main id="main" class="main-content" tabindex="-1">
+      <header class="topbar">
+        <div class="heading-wrap">
+          <div class="eyebrow">CLEVERVET MOBILE &nbsp; / &nbsp; ORANGE</div>
+          <h1 id="pageTitle" tabindex="-1">Обзор</h1>
+          <p id="pageSubtitle" class="subtitle">Состояние собственной инфраструктуры</p>
+        </div>
+        <div class="toolbar">
+          <div class="refresh-state" id="refreshState" role="status"><span class="status-dot neutral"></span><span id="refreshLabel">Ожидание данных</span></div>
+          <div class="toolbar-actions">
+            <label class="sr-only" for="windowSelect">Период статистики</label>
+            <select id="windowSelect" class="period-select">
+              <option value="1h">Последний час</option>
+              <option value="24h" selected>Последние сутки</option>
+              <option value="7d">Последние 7 дней</option>
+            </select>
+            <button type="button" id="refresh" class="button secondary">Обновить</button>
+            <button type="button" id="mobileLogout" class="button secondary mobile-logout">Выйти</button>
+          </div>
+        </div>
+      </header>
+      <div id="demoBanner" class="banner demo" hidden><strong>Учебный режим</strong><span>Синтетические данные, не рабочий сервер.</span></div>
+      <div id="notice" class="banner warning" role="status" hidden></div>
+      <div id="fatal" class="panel load-state" role="alert" hidden><strong>Не удалось загрузить данные</strong><p id="fatalMessage"></p><button id="retry" type="button" class="button secondary">Повторить запрос</button></div>
+      <div id="loader" class="skeleton-wrap" role="status" aria-label="Загрузка статистики" hidden>
+        <div class="skeleton-grid"><div></div><div></div><div></div><div></div></div><div class="skeleton-wide"></div>
+        <span class="sr-only">Загрузка статистики…</span>
+      </div>
+      <div id="content" hidden></div>
+      <details id="coverageDetails" class="coverage-details" hidden><summary>Как учитываются данные</summary><p id="coverageText"></p></details>
+      <footer class="footer"><span>Часовой пояс: Москва (UTC+3)</span><span id="footerCoverage">Наблюдение не изменяет работу клиентов</span></footer>
+    </main>
+  </div>
+  <noscript><p class="noscript">Для работы панели требуется JavaScript. Включите его и обновите страницу.</p></noscript>
+</body>
+</html>

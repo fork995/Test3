@@ -10,6 +10,7 @@ import { storageCredentials, storageExpiration, verifyToken } from "./auth.js";
 import { audience, issuer, jwksUrl, originalClientId } from "./oidcSession.js";
 import type { PatientLocation } from "./patientApi.js";
 import { isClientSessionId, isPhotoToken, PhotoSessions, photoReauthMargin, sessionLifetime, sessionStatus } from "./photoSessions.js";
+import { PhotoMonitor, proxyIp, type MonitorKind, type MonitorRoute } from "./photoMonitor.js";
 
 const origin = "https://fork995.github.io";
 const appOrigin = "https://app.vetbackend.space";
@@ -152,13 +153,14 @@ interface Options {
   allowAppOrigin?: boolean;
   legacyGrants?: readonly LegacyGrant[];
   sessions?: PhotoSessions;
+  monitor?: PhotoMonitor;
   verify?: typeof verifyPhotoIdentity;
   verifyAccess?: typeof verifyPhotoAccess;
   ports?: (locations: readonly PatientLocation[]) => UploadPorts;
   fixedPorts?: typeof createUploadPorts;
 }
 
-export function createPublicServer({ policy, allowAppOrigin = false, legacyGrants = [], sessions, verify = verifyPhotoIdentity,
+export function createPublicServer({ policy, allowAppOrigin = false, legacyGrants = [], sessions, monitor, verify = verifyPhotoIdentity,
   verifyAccess = verifyPhotoAccess, ports = createScopedUploadPorts, fixedPorts = createUploadPorts }: Options) {
   if (policy.length && legacyGrants.length) throw Error("Ambiguous photo access configuration");
   const scopesBySubject = new Map<string, PatientLocation[]>();
@@ -199,26 +201,38 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
     maxHeaderSize: 24 * 1024 }, async (request, response) => {
     if (request.method === "GET" && request.url === "/api/health") return reply(response, 200, { status: "ok" });
     const authRoute = request.url === sessionPath;
+    const route: MonitorRoute = authRoute ? "session" : request.url === photoPath ? "photo" : "other";
+    const ip = monitor ? proxyIp(request) : null;
+    type Verified = { subject: string; clientId?: string; session?: ReturnType<typeof sessionStatus> };
+    const observed = (kind: MonitorKind, status: number, verified?: Verified, reason?: unknown) => {
+      // Monitor failure, including a bad sink, must never change this response.
+      try { monitor?.record({ kind, route, status, ip, verified, reason }); } catch { /* optional telemetry */ }
+    };
+    const respond = (status: number, data?: object) => {
+      if (status >= 400) observed(status >= 500 ? "request_error" : "request_denied", status, undefined,
+        (data as { error?: unknown } | undefined)?.error);
+      return reply(response, status, data);
+    };
     if (!(scopesBySubject.size || grantsBySubject.size) ||
-      (authRoute ? !sessions : request.url !== photoPath)) return reply(response, 404, { error: "NOT_FOUND" });
+      (authRoute ? !sessions : request.url !== photoPath)) return respond(404, { error: "NOT_FOUND" });
     const methods = authRoute ? ["POST", "GET", "DELETE"] : ["POST"];
     response.setHeader("Vary", "Origin, Access-Control-Request-Method, Access-Control-Request-Headers");
     const incomingOrigin = request.headers.origin;
     const originAllowed = incomingOrigin === origin || (allowAppOrigin && incomingOrigin === appOrigin);
-    if (incomingOrigin !== undefined && !originAllowed) return reply(response, 403, { error: "ORIGIN_DENIED" });
+    if (incomingOrigin !== undefined && !originAllowed) return respond(403, { error: "ORIGIN_DENIED" });
     if (originAllowed) response.setHeader("Access-Control-Allow-Origin", incomingOrigin!);
     if (request.method === "OPTIONS") {
       const requested = String(request.headers["access-control-request-headers"] ?? "").toLowerCase().split(",");
       if (!originAllowed || !methods.includes(request.headers["access-control-request-method"] ?? "") ||
         requested.some(header => authRoute
           ? !["authorization", "x-clevervet-id-token", "x-clevervet-session-id"].includes(header.trim()) : !corsHeaders.has(header.trim())))
-        return reply(response, 403, { error: "PREFLIGHT_DENIED" });
+        return respond(403, { error: "PREFLIGHT_DENIED" });
       response.setHeader("Access-Control-Allow-Methods", methods.join(", "));
       response.setHeader("Access-Control-Allow-Headers", authRoute ? "Authorization, X-CleverVet-ID-Token, X-CleverVet-Session-ID" : allowedHeaders.join(", "));
       response.setHeader("Access-Control-Max-Age", "600");
-      return reply(response, 204);
+      return respond(204);
     }
-    if (!methods.includes(request.method ?? "")) return reply(response, 405, { error: "METHOD_DENIED" });
+    if (!methods.includes(request.method ?? "")) return respond(405, { error: "METHOD_DENIED" });
     const now = Date.now();
     if (now - windowStart >= 60_000) {
       windowStart = now;
@@ -227,7 +241,7 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
     }
     if (++requests > 60 || active >= 2) {
       response.setHeader("Retry-After", "60");
-      return reply(response, 429, { error: "RATE_LIMIT" });
+      return respond(429, { error: "RATE_LIMIT" });
     }
     const accessToken = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1];
     const presentedId = request.headers["x-clevervet-id-token"];
@@ -236,7 +250,7 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
       (clientId !== undefined && !authRoute && (presentedId !== undefined || !sessions)) ||
       !isPhotoToken(accessToken) || (presentedId !== undefined && !isPhotoToken(presentedId)) ||
       (request.method === "POST" && (authRoute || !sessions) && presentedId === undefined))
-      return reply(response, 401, { error: "AUTH_REQUIRED" });
+      return respond(401, { error: "AUTH_REQUIRED" });
     active++;
     try {
       if (authRoute && sessions) {
@@ -250,18 +264,23 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
           const storage = photoStorage(identity.storage);
           const row = sessions.register({ subject: identity.subject, clientId, accessToken, idToken: presentedId,
             accessExpiresAt: identity.accessExpiresAt, idExpiresAt: identity.idExpiresAt, storageExpiresAt: storage.expiresAt });
-          return reply(response, 200, sessionStatus(row));
+          const status = sessionStatus(row);
+          observed("session_registered", 200, { subject: identity.subject, clientId, session: status });
+          return respond(200, status);
         }
         const subject = await accessSubject(accessToken);
         if (request.method === "DELETE") {
-          sessions.remove(subject, accessToken, clientId);
-          return reply(response, 204);
+          const removed = sessions.remove(subject, accessToken, clientId);
+          if (removed) observed("session_deleted", 204, { subject, clientId, session: sessionStatus(removed) });
+          return respond(204);
         }
         const row = storedSession(subject, accessToken, clientId);
         const identity = await verifyPair(accessToken, row.idToken);
         photoStorage(identity.storage);
         if (storedSession(subject, accessToken, clientId) !== row) throw new UploadError("SESSION_REQUIRED", 401);
-        return reply(response, 200, sessionStatus(row));
+        const status = sessionStatus(row);
+        observed("session_checked", 200, { subject, clientId, session: status });
+        return respond(200, status);
       }
       const row = presentedId === undefined ? storedSession(await accessSubject(accessToken), accessToken, clientId) : undefined;
       const { subject, storage, expiresAt: tokenExpiry } = await verifyPair(accessToken, row?.idToken ?? presentedId as string);
@@ -297,7 +316,7 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
       const previous = results.get(key);
       if (previous) {
         if (previous.bytes !== bytes) throw new UploadError("REQUEST_ID_CONFLICT", 409);
-        return reply(response, previous.outcome.status, previous.outcome.body);
+        return respond(previous.outcome.status, previous.outcome.body);
       }
       if (patientsInFlight.has(id)) throw new UploadError("UPLOAD_IN_PROGRESS", 409);
       patientsInFlight.add(id);
@@ -310,6 +329,7 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
           });
         const result = await upload.upload(id, jpeg, true);
         outcome = { status: 200, body: { confirmed: result.confirmed, photo: result.photo } };
+        observed("photo_uploaded", 200, { subject, clientId, session: row ? sessionStatus(row) : undefined });
       } catch (error) {
         if (error instanceof UploadError && error.code.startsWith("S3_")) {
           const codes = storageFailureCodes(error);
@@ -320,15 +340,16 @@ export function createPublicServer({ policy, allowAppOrigin = false, legacyGrant
           : { status: 502, body: { error: "UPLOAD_FAILED" } };
       } finally { patientsInFlight.delete(id); }
       results.set(key, { bytes, at: Date.now(), outcome });
-      return reply(response, outcome.status, outcome.body);
+      return respond(outcome.status, outcome.body);
     } catch (error) {
       if (!response.destroyed) {
         if (!request.complete) response.setHeader("Connection", "close");
-        if (error instanceof UploadError) return reply(response, error.status, { error: error.code });
-        return reply(response, 502, { error: "UPLOAD_FAILED" });
+        if (error instanceof UploadError) return respond(error.status, { error: error.code });
+        return respond(502, { error: "UPLOAD_FAILED" });
       }
     } finally { active--; }
   });
+  if (monitor) server.once("close", () => { void monitor.close(); });
   server.keepAliveTimeout = 5000;
   server.maxRequestsPerSocket = 100;
   if (sessions) {
@@ -367,7 +388,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
   sharp.cache(false);
   sharp.concurrency(1);
-  const server = createPublicServer({ policy, legacyGrants, sessions,
+  let monitor: PhotoMonitor | undefined;
+  if (process.env.PHOTO_MONITOR_FILE) {
+    try {
+      const credentials = process.env.CREDENTIALS_DIRECTORY;
+      if (!credentials) throw Error();
+      const key = readFileSync(join(credentials, "photo-monitor-key"));
+      try { monitor = new PhotoMonitor(process.env.PHOTO_MONITOR_FILE, key); }
+      finally { key.fill(0); }
+    } catch { console.warn("Photo monitoring is disabled: export configuration unavailable"); }
+  }
+  const server = createPublicServer({ policy, legacyGrants, sessions, monitor,
     allowAppOrigin: allowAppOriginFromConfig(process.env.PHOTO_ALLOW_APP_ORIGIN) });
   server.listen(port, "127.0.0.1");
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => server.close());

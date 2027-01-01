@@ -1,0 +1,47 @@
+# Caddy 2.6.2, not a full Caddyfile.
+# Merge into existing global options block (preserve other options):
+#     log default {
+#         exclude http.log.access http.log.error
+#     }
+# If other loggers exist, review their include/exclude and avoid raw HTTP logs.
+# No debug/log_credentials. HTTP statuses, including 502, remain in access.json.
+# Import once EACH inside vetbackend.space and app.vetbackend.space.
+# Never import in install.vetbackend.space.
+# Private pre-created setgid directory + verified file/rotation permissions;
+# mode directive is ignored by stock 2.6.2. No daily roll_interval in 2.6.2.
+(clevervet_monitor_access) {
+    log {
+        output file /var/log/clevervet-monitor/caddy/access.json {
+            roll_size 2MiB
+            roll_keep 15
+            roll_keep_for 336h
+            roll_uncompressed
+        }
+        format filter {
+            wrap json {
+                time_format unix_seconds_float
+                duration_format seconds
+            }
+            fields {
+                request>headers delete
+                request>uri delete
+                request>tls delete
+                request>remote_port delete
+                request>client_ip delete
+                request>body delete
+                resp_headers delete
+                user_id delete
+                request_body delete
+                response_body delete
+                error delete
+                err_trace delete
+                err_id delete
+            }
+        }
+    }
+}
+
+# Keep the existing backend reverse_proxy and other directives unchanged.
+# Add only the overwrite:
+#     header_up X-CleverVet-Monitor-IP {http.request.remote.host}
+# Do not use log_append / hostnames / named site log; no raw request path.
