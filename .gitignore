@@ -5,6 +5,7 @@ app/coverage/
 app/dist-stand/
 app/dist-baseline/
 app/dist-local/
+app/dist-mobile/
 mobile-backend/dist/
 .smoke-tools/
 .stand-local/

@@ -14,13 +14,6 @@ export default defineConfig(({ mode }) => {
       "import.meta.env.LOCAL_BUILD": "true",
       "import.meta.env.STAND_BUILD": String(fixtures),
     },
-    plugins: fixtures ? [] : [{
-      name: "local-styles",
-      transformIndexHtml: {
-        order: "pre",
-        handler: html => html.replace("</head>", '<link rel="stylesheet" href="/local/local.css"></head>'),
-      },
-    }],
     build: {
       outDir: here(fixtures ? "./dist-local/demo/" : "./dist-local/"),
       emptyOutDir: true,

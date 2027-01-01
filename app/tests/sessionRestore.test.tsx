@@ -38,6 +38,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -298,6 +299,33 @@ it("opens an explicit Stay launch with the new account, not the previously saved
   await act(async () => window.dispatchEvent(new CustomEvent(STAY_TOKEN_EVENT, { detail: { ...detail, launchId: launch } })));
   expect(container.querySelector(".bottom-nav")).not.toBeNull();
   expect(fetcher.mock.calls.filter(([url]) => url.endsWith("/auth/session"))).toHaveLength(1);
+  expect(JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)!).accessToken).toBe(fresh);
+  expect(location.search).toBe("");
+});
+
+it("keeps the previous account hidden during an explicit local launch and explains how to sign in", async () => {
+  vi.stubEnv("LOCAL_BUILD", "true");
+  const exp = Math.floor(Date.now() / 1000) + 3600;
+  const old = jwt(exp, "test|old"), fresh = jwt(exp, "test|new"), identity = jwt(exp + 300, "test|new");
+  saveSession(old, exp * 1000);
+  const launch = "a".repeat(32);
+  history.replaceState(null, "", `/?stayLaunch=${launch}`);
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${fresh}`);
+    return url.endsWith("/auth/session") ? response(200, { active: true }) : response();
+  });
+  stubWriteFetch(fetcher);
+  await render();
+  expect(container.textContent).toContain("Откройте оригинальный CleverVet");
+  expect(container.querySelector(".bottom-nav")).toBeNull();
+  expect(container.querySelector('input[type="password"]')).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+  const detail = { version: 1, token: fresh, idToken: identity, capturedAt: Date.now(),
+    expiresAt: Date.now() + 180000, manual: true };
+  await act(async () => window.dispatchEvent(new CustomEvent(STAY_TOKEN_EVENT, { detail: { ...detail, launchId: "b".repeat(32) } })));
+  expect(fetcher).not.toHaveBeenCalled();
+  await act(async () => window.dispatchEvent(new CustomEvent(STAY_TOKEN_EVENT, { detail: { ...detail, launchId: launch } })));
+  expect(container.querySelector(".bottom-nav")).not.toBeNull();
   expect(JSON.parse(localStorage.getItem(AUTH_SESSION_KEY)!).accessToken).toBe(fresh);
   expect(location.search).toBe("");
 });

@@ -48,3 +48,4 @@ import "./appointment.css";
 
 import "./desktopSections.css";
 import "./desktopTheme.css";
+import "../local/local.css";

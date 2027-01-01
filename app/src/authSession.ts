@@ -138,3 +138,18 @@ export function stayAutoBlocked() {
   try { return logoutInMemory || localStorage.getItem(LOGOUT_KEY) === "1"; }
   catch { return logoutInMemory; }
 }
+
+// Random identifier only; never stores ID or storage credentials.
+const clientSessionKey = "clevervet.mobile.test3.photo-client.v1";
+let volatileClientId: string | undefined;
+export function photoClientId() {
+  try {
+    const saved = localStorage.getItem(clientSessionKey);
+    if (saved && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(saved)) return saved;
+    const created = crypto.randomUUID();
+    localStorage.setItem(clientSessionKey, created);
+    return created;
+  } catch {
+    return volatileClientId ??= crypto.randomUUID();
+  }
+}

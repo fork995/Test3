@@ -1,6 +1,7 @@
 import { patientPhotoUrl } from "./PatientPhoto";
 import { cleverVetSubject, currentPhotoIdToken, jwtExpiresAt } from "./authImport";
 import { MAX_PHOTO_BYTES } from "./patientPhotoProcessing";
+import { photoClientId } from "./authSession";
 
 const publicPhotoUrl = "https://vetbackend.space/api/test/photo";
 const sessionUrl = "https://vetbackend.space/api/auth/session";
@@ -10,13 +11,14 @@ export class PhotoResultUnknown extends Error {
 }
 
 export function createPublicPhotoUpload(initialToken: string, initialIdToken?: string, fetchImpl: typeof fetch = fetch) {
+  const clientId = photoClientId();
   let token = initialToken;
   let idToken = currentPhotoIdToken(token, initialIdToken);
   initialIdToken = undefined;
   let closed = false;
   let request: AbortController | undefined;
-  let endpoint: "unchecked" | "legacy" | "session" = "unchecked";
   let sessionReady = false;
+  let sessionAttempted = false;
   let check: Promise<void> | undefined;
 
   async function authRequest(method: "POST" | "GET" | "DELETE", accessToken: string, identity?: string) {
@@ -25,7 +27,7 @@ export function createPublicPhotoUpload(initialToken: string, initialIdToken?: s
     try {
       return await fetchImpl(sessionUrl, {
         method, mode: "cors", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
-        headers: { Authorization: `Bearer ${accessToken}`, ...(identity ? { "X-CleverVet-ID-Token": identity } : {}) },
+        headers: { Authorization: `Bearer ${accessToken}`, "X-CleverVet-Session-ID": clientId, ...(identity ? { "X-CleverVet-ID-Token": identity } : {}) },
         keepalive: method !== "GET", signal: controller.signal,
       });
     } finally { clearTimeout(timeout); }
@@ -39,18 +41,14 @@ export function createPublicPhotoUpload(initialToken: string, initialIdToken?: s
       idToken = fresh;
       sessionReady = false;
     }
-    if (sessionReady || (endpoint === "legacy" && !fresh)) return Promise.resolve();
+    if (sessionReady) return Promise.resolve();
     const identity = currentPhotoIdToken(token, idToken);
     const credential = token;
-    endpoint = "session";
+    sessionAttempted = true;
     check = (async () => {
       try {
         const response = await authRequest(identity ? "POST" : "GET", credential, identity);
         if (closed) return;
-        if (response.status === 404) {
-          endpoint = "legacy";
-          return;
-        }
         if (response.ok && (await response.json())?.active === true && !closed) {
           sessionReady = true;
           idToken = undefined;
@@ -64,7 +62,7 @@ export function createPublicPhotoUpload(initialToken: string, initialIdToken?: s
     prepare,
     async revoke() {
       const credential = token;
-      if (!credential || endpoint !== "session") return;
+      if (!credential || !sessionAttempted) return;
       await check;
       const response = await authRequest("DELETE", credential);
       if (response.status !== 204 && response.status !== 404) throw Error("PHOTO_SESSION_DELETE_FAILED");
@@ -72,11 +70,9 @@ export function createPublicPhotoUpload(initialToken: string, initialIdToken?: s
     async upload(patientId: string, jpeg: Blob): Promise<string> {
       if (closed || !token) throw Error("Сессия Test3 завершена.");
       if (check) await check;
-      else if (endpoint === "session" && !sessionReady && idToken) await prepare();
+      else if (!sessionReady) await prepare();
       if (closed || !token) throw Error("Сессия Test3 завершена.");
-      const identity = endpoint !== "session" ? currentPhotoIdToken(token, idToken) : undefined;
-      if (endpoint !== "session" && !identity)
-        throw Error("Для загрузки фото нужен свежий ID-токен CleverVet. Откройте оригинальный CleverVet и снова войдите в Test3 через DeepStay.");
+      if (!sessionReady) throw Error("Сеанс загрузки фото отсутствует или истёк. Откройте CleverVet и снова войдите через DeepStay.");
       if (request) throw Error("Фотография уже отправляется.");
       if (!patientUuid.test(patientId) || jpeg.type !== "image/jpeg" || jpeg.size < 1 || jpeg.size > MAX_PHOTO_BYTES)
         throw Error("Выберите JPEG размером не более 8 МБ и корректного пациента.");
@@ -85,26 +81,18 @@ export function createPublicPhotoUpload(initialToken: string, initialIdToken?: s
       const timer = setTimeout(() => controller.abort(), 90_000);
       try {
         const requestId = crypto.randomUUID();
-        const send = (providedId?: string) => fetchImpl(publicPhotoUrl, {
+        const send = () => fetchImpl(publicPhotoUrl, {
           method: "POST", mode: "cors", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer",
           headers: { Authorization: `Bearer ${token}`, "Content-Type": "image/jpeg", "X-Patient-Id": patientId,
-            "X-Request-ID": requestId, ...(providedId ? { "X-CleverVet-ID-Token": providedId } : {}) },
+            "X-Request-ID": requestId, "X-CleverVet-Session-ID": clientId },
           body: jpeg, signal: controller.signal,
         });
         const read = async (response: Response) => {
           const data: unknown = await response.json().catch(() => null);
           return data && typeof data === "object" ? data as { confirmed?: unknown; photo?: unknown; error?: unknown } : {};
         };
-        let response = await send(identity);
-        let value = await read(response);
-        // An old backend may hide its missing session endpoint behind CORS.
-        const legacyId = !closed && !sessionReady && !identity && response.status === 401 &&
-          value.error === "AUTH_REQUIRED" ? currentPhotoIdToken(token, idToken) : undefined;
-        if (legacyId) {
-          endpoint = "legacy";
-          response = await send(legacyId);
-          value = await read(response);
-        }
+        const response = await send();
+        const value = await read(response);
         if (!response.ok) {
           const code = typeof value.error === "string" ? value.error : "HTTP_ERROR";
           if (code === "SESSION_STORAGE_UNAVAILABLE")

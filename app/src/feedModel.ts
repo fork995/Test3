@@ -230,4 +230,3 @@ export function buildFeed(
   data.warnings = [...new Set(data.warnings)];
   return data;
 }
-

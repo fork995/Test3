@@ -547,7 +547,7 @@ function Connect({
         <h1>{recovery ? "Восстановление доступа" : "Пациенты"}</h1>
         <section className="panel" aria-label="Состояние подключения">
           <p role="status">{busy ? "Проверяем доступ в CleverVet…" :
-            message || "Нет действующего доступа к CleverVet в этом браузере."}</p>
+            message || "Нет действующего доступа к CleverVet в этом браузере. Откройте оригинальный CleverVet и нажмите «Обновить токен для Test3»."}</p>
           {error && <ErrorBox message={error} />}
           {recovery ? (
             <>

@@ -349,11 +349,10 @@ def motion(page):
     page.keyboard.press("Escape")
 
 
-def test3_snapshot(page, origin, baseline, big):
-    # The reference is the checked-in, unchanged application bundle. Serve it
-    # inside this browser context only. The local server never exposes it.
+def test3_snapshot(page, origin, baseline, big, reference_dist):
+    # Serve the explicitly selected reference only inside this browser context.
     if baseline:
-        dist = Path(__file__).resolve().parents[1] / "app" / "dist"
+        dist = reference_dist
         def original(route):
             path = urlsplit(route.request.url).path
             if path == "/":
@@ -434,7 +433,7 @@ def guard_server(ctx, origin):
     assert request.get("/fixtures/info", headers=headers).ok
 
 
-def run(capture):
+def run(capture, reference_dist):
     errors = []
     external = []
     if capture:
@@ -492,8 +491,8 @@ def run(capture):
                 refresh_and_sizes(page, calls)
                 print("PASS automatic refresh 60s and widths 320-1024", flush=True)
                 for big in [False, True]:
-                    reference = test3_snapshot(watch(chromium)[0], origin, True, big)
-                    candidate = test3_snapshot(watch(chromium)[0], origin, False, big)
+                    reference = test3_snapshot(watch(chromium)[0], origin, True, big, reference_dist)
+                    candidate = test3_snapshot(watch(chromium)[0], origin, False, big, reference_dist)
                     assert candidate == reference, (big, candidate, reference)
                 print("PASS compared original Test3 and local session, small and 360-order samples", flush=True)
                 changes(desk, phone)
@@ -507,4 +506,8 @@ def run(capture):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--captures", type=Path)
-    run(parser.parse_args().captures)
+    parser.add_argument("--reference-dist", type=Path, required=True)
+    args = parser.parse_args()
+    if not (args.reference_dist / "index.html").is_file():
+        parser.error("--reference-dist must contain a built Test3 index.html")
+    run(args.captures, args.reference_dist.resolve())
