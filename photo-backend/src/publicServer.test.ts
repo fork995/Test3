@@ -419,3 +419,31 @@ test("policy accepts only unique employee and department pairs with valid IDs", 
     assert.throws(() => parsePhotoPolicy(JSON.stringify(invalid)));
   }
 });
+
+
+test("isolates two authorized CleverVet subjects through registration, restart and logout", async t => {
+  const { file, key } = sessionFile(t);
+  const second = { subject: "synthetic|second-vet", ...location };
+  const policy = [rule, second];
+  const bAccess = `Bearer ${await jwt(audience, { subject: second.subject })}`;
+  const bId = await jwt(originalClientId, { subject: second.subject });
+  const first = await setup(t, { sessions: new PhotoSessions(file, key), policy });
+  const [a, b] = await Promise.all([
+    authCall(first.base, "POST", headers["x-clevervet-id-token"]),
+    authCall(first.base, "POST", bId, bAccess),
+  ]);
+  assert.equal(a.status, 200); assert.equal(b.status, 200);
+  assert.equal((await authCall(first.base, "POST", bId)).status, 401);
+  assert.equal((await authCall(first.base, "POST", headers["x-clevervet-id-token"], bAccess)).status, 401);
+  const restored = await setup(t, { sessions: new PhotoSessions(file, key), policy });
+  assert.equal((await authCall(restored.base, "GET")).status, 200);
+  assert.equal((await authCall(restored.base, "GET", undefined, bAccess)).status, 200);
+  const bFreshAccess = `Bearer ${await jwt(audience, { subject: second.subject, expires: "20m" })}`;
+  const bFreshId = await jwt(originalClientId, { subject: second.subject, expires: "20m" });
+  assert.equal((await authCall(restored.base, "POST", bFreshId, bFreshAccess)).status, 200);
+  assert.equal((await authCall(restored.base, "GET", undefined, bAccess)).status, 401);
+  assert.equal((await authCall(restored.base, "GET")).status, 200);
+  assert.equal((await authCall(restored.base, "DELETE")).status, 204);
+  assert.equal((await authCall(restored.base, "GET")).status, 401);
+  assert.equal((await authCall(restored.base, "GET", undefined, bFreshAccess)).status, 200);
+});
