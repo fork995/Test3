@@ -15,7 +15,7 @@ Environment=ADMIN_EVENT_LOG=/var/log/clevervet-monitor/backend/events.jsonl
 EnvironmentFile=-/etc/clevervet-monitor/monitor.env
 LoadCredential=admin-credential:/etc/clevervet-monitor/admin-credential.json
 Environment=ADMIN_CREDENTIAL_FILE=/run/credentials/clevervet-monitor.service/admin-credential
-ExecStart=/opt/clevervet-photo/bin/node /opt/clevervet-monitor/current/server/server.mjs
+ExecStart=/opt/clevervet-photo/bin/node /opt/clevervet-monitor/releases/b0e7c3a/server/server.mjs
 Restart=on-failure
 RestartSec=3s
 UMask=0077
