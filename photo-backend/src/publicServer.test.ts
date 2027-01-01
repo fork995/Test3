@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { generateKeyPair, SignJWT } from "jose";
 import sharp from "sharp";
-import { createScopedUploadPorts, type UploadPorts } from "./adminPhoto.js";
+import { createScopedUploadPorts, UploadError, type UploadPorts } from "./adminPhoto.js";
 import { audience, issuer, originalClientId } from "./oidcSession.js";
 import { PhotoSessions, sessionLifetime } from "./photoSessions.js";
 import { createPublicServer, parseLegacyGrants, parsePhotoPolicy, verifyPhotoAccess, verifyPhotoIdentity } from "./publicServer.js";
@@ -40,8 +40,10 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
   card = activeCard as typeof activeCard | null, cardBeforePut = undefined as typeof activeCard | null | undefined,
   policy = [rule], upstreamPatientId = patientId, patientLocation = location, locationBeforePut = undefined as typeof location | undefined,
   patientIdBeforePut = undefined as string | undefined, listStatus = 200, invalidList = false,
-  sessions = undefined as PhotoSessions | undefined, legacy = false } = {}) {
+  sessions = undefined as PhotoSessions | undefined, legacy = false, authorizations = [headers.authorization],
+  storageError = undefined as Error | undefined } = {}) {
   const calls: string[] = [];
+  const upstreamAuthorizations: (string | null)[] = [];
   const locationsQueried: string[] = [];
   let photo: string | undefined;
   let size: number | undefined;
@@ -54,7 +56,9 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
     const url = new URL(String(input));
     assert.equal(url.origin, "https://backend.clevervet.tech");
     const requestHeaders = new Headers(init?.headers);
-    assert.equal(requestHeaders.get("authorization"), headers.authorization);
+    const authorization = requestHeaders.get("authorization");
+    assert.ok(authorization && authorizations.includes(authorization));
+    upstreamAuthorizations.push(authorization);
     assert.equal(init?.cache, "no-store");
     assert.equal(init?.redirect, "error");
     if (url.pathname.endsWith("/patients")) {
@@ -85,6 +89,7 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
   const storage: Pick<UploadPorts, "putObject" | "headObject"> = {
     async putObject(credentials, _key, bytes) {
       calls.push("S3 PUT");
+      if (storageError) throw storageError;
       assert.equal(credentials.accessKeyId, "synthetic-access");
       assert.equal(credentials.secretAccessKey, "synthetic-secret");
       assert.equal((await sharp(bytes).metadata()).format, "jpeg");
@@ -113,7 +118,7 @@ async function setup(t: TestContext, { enabled = true, etag = '"version"' as str
   const path = base + "/api/test/photo";
   const post = (values: HeadersInit = headers, bytes: Uint8Array = jpeg) => fetch(path,
     { method: "POST", headers: values, body: Buffer.from(bytes) });
-  return { base, path, post, calls, locationsQueried, departmentPath };
+  return { base, path, post, calls, locationsQueried, departmentPath, upstreamAuthorizations };
 }
 
 test("health exposes only availability and writes are disabled without a policy", async t => {
@@ -131,9 +136,10 @@ function sessionFile(t: TestContext) {
   return { file: join(dir, "sessions.aead"), key: randomBytes(32) };
 }
 
-function authCall(base: string, method: string, idToken?: string, authorization = headers.authorization) {
+function authCall(base: string, method: string, idToken?: string, authorization = headers.authorization, clientId?: string) {
   return fetch(base + "/api/auth/session", { method, headers: {
     origin, authorization, ...(idToken ? { "x-clevervet-id-token": idToken } : {}),
+    ...(clientId ? { "x-clevervet-session-id": clientId } : {}),
   } });
 }
 
@@ -446,4 +452,114 @@ test("isolates two authorized CleverVet subjects through registration, restart a
   assert.equal((await authCall(restored.base, "DELETE")).status, 204);
   assert.equal((await authCall(restored.base, "GET")).status, 401);
   assert.equal((await authCall(restored.base, "GET", undefined, bFreshAccess)).status, 200);
+});
+
+test("isolates separate client sessions of one subject, even with identical Bearer tokens", async t => {
+  const { file, key } = sessionFile(t);
+  const a = randomUUID(), b = randomUUID(), unknown = randomUUID();
+  const first = await setup(t, { sessions: new PhotoSessions(file, key) });
+  const identity = headers["x-clevervet-id-token"];
+  for (const [path, method, requested] of [["/api/auth/session", "POST", "authorization,x-clevervet-id-token,x-clevervet-session-id"],
+    ["/api/test/photo", "POST", "authorization,content-type,x-request-id,x-patient-id,x-clevervet-session-id"]]) {
+    const preflight = await fetch(first.base + path, { method: "OPTIONS", headers: {
+      origin, "access-control-request-method": method, "access-control-request-headers": requested,
+    } });
+    assert.equal(preflight.status, 204);
+    assert.ok(preflight.headers.get("access-control-allow-headers")?.toLowerCase().includes("x-clevervet-session-id"));
+  }
+  assert.equal((await authCall(first.base, "POST", identity, headers.authorization, a)).status, 200);
+  assert.equal((await authCall(first.base, "POST", identity, headers.authorization, b)).status, 200);
+  const fresh = `Bearer ${await jwt(audience, { expires: "20m" })}`;
+  const freshId = await jwt(originalClientId, { expires: "20m" });
+  const restored = await setup(t, { sessions: new PhotoSessions(file, key), authorizations: [headers.authorization, fresh] });
+  assert.equal((await authCall(restored.base, "GET", undefined, headers.authorization, unknown)).status, 401);
+  assert.equal((await authCall(restored.base, "GET")).status, 401);
+  assert.equal((await authCall(restored.base, "POST", freshId, fresh, b)).status, 200);
+  assert.equal((await authCall(restored.base, "POST", identity, headers.authorization, b)).status, 409);
+  assert.equal((await authCall(restored.base, "POST", identity, fresh, b)).status, 409);
+  assert.equal((await authCall(restored.base, "POST", await jwt(originalClientId, { key: other.privateKey }), fresh, b)).status, 401);
+  for (const [token, client, status] of [[headers.authorization, a, 200], [headers.authorization, b, 401],
+    [fresh, b, 200], [fresh, a, 401]] as const) {
+    assert.equal((await authCall(restored.base, "GET", undefined, token, client)).status, status);
+  }
+  assert.equal((await authCall(restored.base, "DELETE", undefined, headers.authorization, b)).status, 204);
+  assert.equal((await authCall(restored.base, "GET", undefined, fresh, b)).status, 200);
+  const uploadHeaders = new Headers(headers);
+  uploadHeaders.delete("x-clevervet-id-token");
+  uploadHeaders.set("x-clevervet-session-id", a);
+  assert.equal((await restored.post(uploadHeaders)).status, 200);
+  uploadHeaders.set("x-clevervet-session-id", b);
+  assert.equal((await restored.post(uploadHeaders)).status, 401);
+  const priorCalls = restored.upstreamAuthorizations.length;
+  assert.ok(priorCalls > 0 && restored.upstreamAuthorizations.every(token => token === headers.authorization));
+  uploadHeaders.set("authorization", fresh);
+  uploadHeaders.set("x-request-id", randomUUID());
+  assert.equal((await restored.post(uploadHeaders)).status, 200);
+  assert.ok(restored.upstreamAuthorizations.length > priorCalls);
+  assert.ok(restored.upstreamAuthorizations.slice(priorCalls).every(token => token === fresh));
+  assert.equal((await authCall(restored.base, "DELETE", undefined, headers.authorization, a)).status, 204);
+  assert.equal((await authCall(restored.base, "GET", undefined, headers.authorization, a)).status, 401);
+  assert.equal((await authCall(restored.base, "GET", undefined, fresh, b)).status, 200);
+  assert.equal((await authCall(restored.base, "POST", freshId, fresh, "invalid")).status, 401);
+});
+
+
+test("legacy and client records coexist without fallback, and one expiry leaves the other client intact", async t => {
+  const { file, key } = sessionFile(t);
+  let now = Date.now();
+  const sessions = new PhotoSessions(file, key, () => now);
+  const server = await setup(t, { sessions });
+  const bearer = `Bearer ${await jwt(audience, { expires: "2d" })}`;
+  const id = await jwt(originalClientId, { expires: "2d" });
+  const a = randomUUID(), b = randomUUID(), unknown = randomUUID();
+  assert.equal((await authCall(server.base, "POST", id, bearer)).status, 200);
+  assert.equal((await authCall(server.base, "POST", id, bearer, a)).status, 200);
+  now += 60_000;
+  assert.equal((await authCall(server.base, "POST", id, bearer, b)).status, 200);
+  assert.equal((await authCall(server.base, "GET", undefined, bearer, unknown)).status, 401);
+  assert.equal((await authCall(server.base, "DELETE", undefined, bearer)).status, 204);
+  assert.equal((await authCall(server.base, "GET", undefined, bearer)).status, 401);
+  assert.equal((await authCall(server.base, "GET", undefined, bearer, a)).status, 200);
+  assert.equal((await authCall(server.base, "GET", undefined, bearer, b)).status, 200);
+  now += sessionLifetime - 60_000;
+  assert.equal((await authCall(server.base, "GET", undefined, bearer, a)).status, 401);
+  assert.equal((await authCall(server.base, "GET", undefined, bearer, b)).status, 200);
+  const restarted = await setup(t, { sessions: new PhotoSessions(file, key, () => now) });
+  assert.equal((await authCall(restarted.base, "GET", undefined, bearer)).status, 401);
+  assert.equal((await authCall(restarted.base, "GET", undefined, bearer, a)).status, 401);
+  assert.equal((await authCall(restarted.base, "GET", undefined, bearer, b)).status, 200);
+});
+
+test("redacts token and session identifiers from session responses and storage failure logs", async t => {
+  const { file, key } = sessionFile(t);
+  const client = randomUUID();
+  const secrets = [headers.authorization, headers.authorization.slice(7), headers["x-clevervet-id-token"], client, "synthetic-secret"];
+  const server = await setup(t, { sessions: new PhotoSessions(file, key),
+    storageError: new UploadError("S3_SIGNATURE_INVALID", 502, { cause: new Error(secrets.join(" ")) }) });
+  const registered = await authCall(server.base, "POST", headers["x-clevervet-id-token"], headers.authorization, client);
+  const registeredBody = await registered.text();
+  assert.equal(registered.status, 200);
+  const status = await authCall(server.base, "GET", undefined, headers.authorization, client);
+  const statusBody = await status.text();
+  const records: unknown[][] = [];
+  const originalWarn = console.warn;
+  console.warn = (...args: unknown[]) => { records.push(args); };
+  let response: Response;
+  let body: string;
+  try {
+    const uploadHeaders = new Headers(headers);
+    uploadHeaders.delete("x-clevervet-id-token");
+    uploadHeaders.set("x-clevervet-session-id", client);
+    response = await server.post(uploadHeaders);
+    body = await response.text();
+  } finally { console.warn = originalWarn; }
+  assert.equal(response.status, 502);
+  assert.deepEqual(JSON.parse(body), { error: "S3_SIGNATURE_INVALID" });
+  assert.equal(records.length, 1);
+  for (const secret of secrets) {
+    assert.equal(registeredBody.includes(secret), false);
+    assert.equal(statusBody.includes(secret), false);
+    assert.equal(body.includes(secret), false);
+    assert.equal(JSON.stringify(records).includes(secret), false);
+  }
 });

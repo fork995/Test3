@@ -9,14 +9,14 @@ import { createScopedUploadPorts, createUploadPorts, AdminPhotoUpload, UploadErr
 import { storageCredentials, storageExpiration, verifyToken } from "./auth.js";
 import { audience, issuer, jwksUrl, originalClientId } from "./oidcSession.js";
 import type { PatientLocation } from "./patientApi.js";
-import { isPhotoToken, PhotoSessions, photoReauthMargin, sessionLifetime, sessionStatus } from "./photoSessions.js";
+import { isClientSessionId, isPhotoToken, PhotoSessions, photoReauthMargin, sessionLifetime, sessionStatus } from "./photoSessions.js";
 
 const origin = "https://fork995.github.io";
 const photoPath = "/api/test/photo";
 const sessionPath = "/api/auth/session";
 const maxBytes = 8 * 1024 * 1024;
 const allowedHeaders = ["Authorization", "Content-Type", "X-Patient-ID", "X-Request-ID",
-  "X-CleverVet-ID-Token", "X-Confirm-Conflict-Risk"];
+  "X-CleverVet-ID-Token", "X-CleverVet-Session-ID", "X-Confirm-Conflict-Risk"];
 const corsHeaders = new Set(allowedHeaders.map(header => header.toLowerCase()));
 const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 const jwks = createRemoteJWKSet(new URL(jwksUrl));
@@ -180,9 +180,9 @@ export function createPublicServer({ policy, legacyGrants = [], sessions, verify
     try { return await verify(accessToken, idToken); }
     catch { throw new UploadError("AUTH_INVALID", 401); }
   }
-  function storedSession(subject: string, accessToken: string) {
+  function storedSession(subject: string, accessToken: string, clientId?: string) {
     if (!allowed(subject)) throw new UploadError("PATIENT_DENIED", 403);
-    const row = sessions?.get(subject, accessToken);
+    const row = sessions?.get(subject, accessToken, clientId);
     if (!row) throw new UploadError("SESSION_REQUIRED", 401);
     return row;
   }
@@ -207,10 +207,10 @@ export function createPublicServer({ policy, legacyGrants = [], sessions, verify
       const requested = String(request.headers["access-control-request-headers"] ?? "").toLowerCase().split(",");
       if (incomingOrigin !== origin || !methods.includes(request.headers["access-control-request-method"] ?? "") ||
         requested.some(header => authRoute
-          ? !["authorization", "x-clevervet-id-token"].includes(header.trim()) : !corsHeaders.has(header.trim())))
+          ? !["authorization", "x-clevervet-id-token", "x-clevervet-session-id"].includes(header.trim()) : !corsHeaders.has(header.trim())))
         return reply(response, 403, { error: "PREFLIGHT_DENIED" });
       response.setHeader("Access-Control-Allow-Methods", methods.join(", "));
-      response.setHeader("Access-Control-Allow-Headers", authRoute ? "Authorization, X-CleverVet-ID-Token" : allowedHeaders.join(", "));
+      response.setHeader("Access-Control-Allow-Headers", authRoute ? "Authorization, X-CleverVet-ID-Token, X-CleverVet-Session-ID" : allowedHeaders.join(", "));
       response.setHeader("Access-Control-Max-Age", "600");
       return reply(response, 204);
     }
@@ -227,7 +227,10 @@ export function createPublicServer({ policy, legacyGrants = [], sessions, verify
     }
     const accessToken = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1];
     const presentedId = request.headers["x-clevervet-id-token"];
-    if (!isPhotoToken(accessToken) || (presentedId !== undefined && !isPhotoToken(presentedId)) ||
+    const clientId = request.headers["x-clevervet-session-id"];
+    if ((clientId !== undefined && !isClientSessionId(clientId)) ||
+      (clientId !== undefined && !authRoute && (presentedId !== undefined || !sessions)) ||
+      !isPhotoToken(accessToken) || (presentedId !== undefined && !isPhotoToken(presentedId)) ||
       (request.method === "POST" && (authRoute || !sessions) && presentedId === undefined))
       return reply(response, 401, { error: "AUTH_REQUIRED" });
     active++;
@@ -241,22 +244,22 @@ export function createPublicServer({ policy, legacyGrants = [], sessions, verify
           if (!recentIssuance(identity.accessIssuedAt, now) || !recentIssuance(identity.idIssuedAt, now))
             throw new UploadError("SESSION_REAUTH_REQUIRED", 401);
           const storage = photoStorage(identity.storage);
-          const row = sessions.register({ subject: identity.subject, accessToken, idToken: presentedId,
+          const row = sessions.register({ subject: identity.subject, clientId, accessToken, idToken: presentedId,
             accessExpiresAt: identity.accessExpiresAt, idExpiresAt: identity.idExpiresAt, storageExpiresAt: storage.expiresAt });
           return reply(response, 200, sessionStatus(row));
         }
         const subject = await accessSubject(accessToken);
         if (request.method === "DELETE") {
-          sessions.remove(subject, accessToken);
+          sessions.remove(subject, accessToken, clientId);
           return reply(response, 204);
         }
-        const row = storedSession(subject, accessToken);
+        const row = storedSession(subject, accessToken, clientId);
         const identity = await verifyPair(accessToken, row.idToken);
         photoStorage(identity.storage);
-        if (storedSession(subject, accessToken) !== row) throw new UploadError("SESSION_REQUIRED", 401);
+        if (storedSession(subject, accessToken, clientId) !== row) throw new UploadError("SESSION_REQUIRED", 401);
         return reply(response, 200, sessionStatus(row));
       }
-      const row = presentedId === undefined ? storedSession(await accessSubject(accessToken), accessToken) : undefined;
+      const row = presentedId === undefined ? storedSession(await accessSubject(accessToken), accessToken, clientId) : undefined;
       const { subject, storage, expiresAt: tokenExpiry } = await verifyPair(accessToken, row?.idToken ?? presentedId as string);
       const patientId = request.headers["x-patient-id"];
       const id = typeof patientId === "string" && uuid.test(patientId) ? patientId.toLowerCase() : undefined;
@@ -276,7 +279,7 @@ export function createPublicServer({ policy, legacyGrants = [], sessions, verify
       const { credentials, expiresAt: storageExpiry } = photoStorage(storage);
       const expiresAt = Math.min(tokenExpiry, storageExpiry ?? Infinity, row ? sessionStatus(row).usableUntil : Infinity);
       const stillAllowed = () => {
-        if (row && storedSession(subject, accessToken) !== row) throw new UploadError("SESSION_REQUIRED", 401);
+        if (row && storedSession(subject, accessToken, clientId) !== row) throw new UploadError("SESSION_REQUIRED", 401);
         if (expiresAt <= Date.now()) throw new UploadError("AUTH_EXPIRING", 401);
       };
       const jpeg = await readJpeg(request);
@@ -284,7 +287,7 @@ export function createPublicServer({ policy, legacyGrants = [], sessions, verify
       const expiresIn = Math.floor((expiresAt - Date.now()) / 1000);
       if (expiresAt - Date.now() < photoReauthMargin) throw new UploadError("AUTH_EXPIRING", 401);
       stillAllowed();
-      const key = JSON.stringify([subject, id, requestId.toLowerCase()]);
+      const key = JSON.stringify([subject, clientId ?? null, id, requestId.toLowerCase()]);
       for (const [resultKey, entry] of results) if (now - entry.at >= 600_000) results.delete(resultKey);
       const bytes = digest(jpeg);
       const previous = results.get(key);

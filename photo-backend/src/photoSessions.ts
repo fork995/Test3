@@ -12,8 +12,13 @@ export function isPhotoToken(value: unknown): value is string {
   return typeof value === "string" && value.length <= 8192 && /^[\w-]+\.[\w-]+\.[\w-]+$/.test(value);
 }
 
+export const isClientSessionId = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+const sessionKey = (subject: string, clientId?: string) => JSON.stringify([subject, clientId ?? null]);
+
 interface SessionInput {
   subject: string;
+  clientId?: string;
   accessToken: string;
   idToken: string;
   accessExpiresAt: number;
@@ -36,6 +41,7 @@ const timestamp = (value: unknown): value is number => Number.isSafeInteger(valu
 function validSession(value: unknown): value is Session {
   const row = value as Partial<Session> | null;
   return !!row && typeof row.subject === "string" && /^[A-Za-z0-9|@._:-]{1,256}$/.test(row.subject) &&
+    (row.clientId === undefined || isClientSessionId(row.clientId)) &&
     isPhotoToken(row.accessToken) && isPhotoToken(row.idToken) &&
     timestamp(row.createdAt) && timestamp(row.updatedAt) && row.createdAt <= row.updatedAt &&
     timestamp(row.accessExpiresAt) && timestamp(row.idExpiresAt) &&
@@ -69,8 +75,10 @@ export class PhotoSessions {
         const records: unknown = JSON.parse(plaintext.toString("utf8"));
         if (!Array.isArray(records) || records.length > maxSessions) throw Error();
         for (const row of records) {
-          if (!validSession(row) || this.rows.has(row.subject)) throw Error();
-          this.rows.set(row.subject, row);
+          if (!validSession(row)) throw Error();
+          const recordKey = sessionKey(row.subject, row.clientId);
+          if (this.rows.has(recordKey)) throw Error();
+          this.rows.set(recordKey, row);
         }
       } finally { plaintext.fill(0); }
     } catch (error) {
@@ -78,16 +86,17 @@ export class PhotoSessions {
     }
   }
 
-  get(subject: string, accessToken: string) {
+  get(subject: string, accessToken: string, clientId?: string) {
     this.prune();
-    const row = this.rows.get(subject);
+    const row = this.rows.get(sessionKey(subject, clientId));
     return row?.accessToken === accessToken ? row : undefined;
   }
 
   register(data: SessionInput) {
     this.prune();
     const now = this.now();
-    const previous = this.rows.get(data.subject);
+    const recordKey = sessionKey(data.subject, data.clientId);
+    const previous = this.rows.get(recordKey);
     if (previous?.accessToken === data.accessToken && previous.idToken === data.idToken) return previous;
     if (previous && (data.accessExpiresAt < previous.accessExpiresAt || data.idExpiresAt < previous.idExpiresAt ||
       (data.accessExpiresAt === previous.accessExpiresAt && data.idExpiresAt === previous.idExpiresAt)))
@@ -95,15 +104,15 @@ export class PhotoSessions {
     const row = { ...data, createdAt: previous?.createdAt ?? now, updatedAt: now };
     if (!validSession(row)) throw new UploadError("AUTH_INVALID", 401);
     if (!previous && this.rows.size >= maxSessions) throw new UploadError("SESSION_LIMIT", 503);
-    const updated = new Map(this.rows).set(data.subject, row);
+    const updated = new Map(this.rows).set(recordKey, row);
     this.save(updated);
     return row;
   }
 
-  remove(subject: string, accessToken: string) {
-    if (!this.get(subject, accessToken)) return;
+  remove(subject: string, accessToken: string, clientId?: string) {
+    if (!this.get(subject, accessToken, clientId)) return;
     const updated = new Map(this.rows);
-    updated.delete(subject);
+    updated.delete(sessionKey(subject, clientId));
     this.save(updated);
   }
 
